@@ -1,30 +1,79 @@
-import { useEffect, useState } from "react";
-import api from "./services/api";
+import type { ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+
+import { AuthProvider } from "./context/AuthProvider";
+import { useAuth } from "./context/auth-context";
+import DashboardPage from "./pages/Dashboard";
+import LoginPage from "./pages/Login";
+import RegisterPage from "./pages/Register";
+
+const FullPageMessage = ({ children }: { children: ReactNode }) => (
+  <div style={{ padding: "2rem", fontFamily: "system-ui" }}>{children}</div>
+);
+
+const ProtectedRoute = ({ children }: { children: ReactNode }) => {
+  const { user, isLoading } = useAuth();
+
+  if (isLoading) {
+    return <FullPageMessage>Loading...</FullPageMessage>;
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return <>{children}</>;
+};
+
+const PublicOnlyRoute = ({ children }: { children: ReactNode }) => {
+  const { user, isLoading } = useAuth();
+
+  if (isLoading) {
+    return <FullPageMessage>Loading...</FullPageMessage>;
+  }
+
+  if (user) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return <>{children}</>;
+};
 
 function App() {
-    const [message, setMessage] = useState("Connecting to backend...");
-
-    useEffect(() => {
-        const checkBackend = async () => {
-            try {
-                const response = await api.get("/health");
-
-                setMessage(response.data.message);
-            } catch (error) {
-                console.error("Backend connection failed:", error);
-                setMessage("Unable to connect to backend");
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route
+            path="/login"
+            element={
+              <PublicOnlyRoute>
+                <LoginPage />
+              </PublicOnlyRoute>
             }
-        };
-
-        checkBackend();
-    }, []);
-
-    return (
-        <div>
-            <h1>Property Rental Management SaaS</h1>
-            <p>Backend status: {message}</p>
-        </div>
-    );
+          />
+          <Route
+            path="/register"
+            element={
+              <PublicOnlyRoute>
+                <RegisterPage />
+              </PublicOnlyRoute>
+            }
+          />
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute>
+                <DashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
+  );
 }
 
 export default App;

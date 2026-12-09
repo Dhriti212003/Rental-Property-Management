@@ -4,6 +4,8 @@ const helmet = require("helmet");
 const cookieParser = require("cookie-parser");
 
 const apiRoutes = require("./routes");
+const notFound = require("./middlewares/not-found.middleware");
+const errorHandler = require("./middlewares/error.middleware");
 
 const app = express();
 
@@ -28,5 +30,8 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api", apiRoutes);
+
+app.use(notFound);
+app.use(errorHandler);
 
 module.exports = app;

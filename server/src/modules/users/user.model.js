@@ -1,5 +1,4 @@
 const mongoose = require("mongoose");
-const { lowercase, maxLength } = require("zod");
 
 const userSchema = new mongoose.Schema(
   {
