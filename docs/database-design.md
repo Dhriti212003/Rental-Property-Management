@@ -2,41 +2,114 @@
 
 ## Implemented Entities
 
-### User
-
-Fields:
+### User (Module 1)
 
 | Field | Type | Notes |
 |---|---|---|
 | `_id` | ObjectId | Primary key |
 | `name` | String | Required, trimmed, 2-80 chars |
 | `email` | String | Required, unique, lowercase, trimmed, max 254 |
-| `passwordHash` | String | Required, bcrypt hash, `select: false` (never returned by default) |
+| `passwordHash` | String | Required, bcrypt hash, `select: false` |
 | `status` | String | Enum `ACTIVE` / `SUSPENDED`, default `ACTIVE` |
-| `createdAt` | Date | Set automatically by `timestamps` |
-| `updatedAt` | Date | Set automatically by `timestamps` |
+| `createdAt` / `updatedAt` | Date | timestamps |
 
-Constraints:
+No global `role` field by design.
 
-- `email` has a unique index (also protects against duplicate registrations at the DB level).
-- `passwordHash` uses `select: false` so queries must opt in with `.select("+passwordHash")`; this prevents accidental leaks in API responses.
-- No global `role` field by design. Roles belong to `WorkspaceMember` (Module 2).
+### Workspace (Module 2)
 
-## Planned Entities
+| Field | Type | Notes |
+|---|---|---|
+| `_id` | ObjectId | Primary key |
+| `name` | String | Required, trimmed, 2-80 |
+| `type` | String | Enum `INDIVIDUAL` / `COMPANY`, required |
+| `createdBy` | ObjectId → User | Required, indexed; who created the workspace |
+| `status` | String | Enum `ACTIVE` / `SUSPENDED`, default `ACTIVE` |
+| `createdAt` / `updatedAt` | Date | timestamps |
 
-1. User (implemented)
-2. Workspace
-3. WorkspaceMember
-4. Property
-5. Unit
-6. Tenant
-7. Lease
-8. Payment
-9. MaintenanceRequest
-10. RentalApplication
-11. PropertyEnquiry
-12. PropertyViewing
-13. TenantInvitation
-14. TenantAccessRequest
+Indexes: `{ createdBy: 1 }`.
 
-Detailed schemas and relationships will be documented as each module is implemented.
+Company-only fields (business email, contact, address) are intentionally deferred
+until a workspace settings feature exists; they do not affect access control.
+
+### WorkspaceMember (Module 2)
+
+| Field | Type | Notes |
+|---|---|---|
+| `_id` | ObjectId | Primary key |
+| `workspaceId` | ObjectId → Workspace | Required |
+| `userId` | ObjectId → User | Required |
+| `role` | String | Enum `OWNER`/`ADMIN`/`MANAGER`/`STAFF`/`VIEWER`, required |
+| `status` | String | Enum `ACTIVE`/`INVITED`/`SUSPENDED`, default `ACTIVE` |
+| `joinedAt` | Date | Null while invariant; set when ACTIVE |
+| `createdAt` / `updatedAt` | Date | timestamps |
+
+Indexes:
+
+- `{ workspaceId: 1, userId: 1 }` **unique** - one membership per user per workspace
+  (also serves workspace-first queries).
+- `{ userId: 1, status: 1 }` - "list my workspaces" queries.
+
+### WorkspaceInvitation (Module 2)
+
+| Field | Type | Notes |
+|---|---|---|
+| `_id` | ObjectId | Primary key |
+| `workspaceId` | ObjectId → Workspace | Required |
+| `email` | String | Required, lowercase, trimmed, max 254 |
+| `role` | String | Enum workspace roles (invitable subset enforced in validation) |
+| `invitedBy` | ObjectId → User | Required |
+| `tokenHash` | String | SHA-256 of the raw token, `select: false` |
+| `expiresAt` | Date | Required (7 days from creation) |
+| `status` | String | Enum `PENDING`/`ACCEPTED`/`REVOKED`, default `PENDING` |
+| `createdAt` / `updatedAt` | Date | timestamps |
+
+Indexes:
+
+- `{ tokenHash: 1 }` unique - fast lookup on acceptance.
+- `{ workspaceId: 1, email: 1 }` unique **partial** where `status: "PENDING"` -
+  one active invite per email per workspace.
+- `{ workspaceId: 1, status: 1 }`.
+
+## Relationships / ER Diagram
+
+```
+                 creates (1..*)
+   ┌───────┐ 1        *   ┌───────────┐
+   │ User  │──────────────│ Workspace │
+   └───────┘              └───────────┘
+       │ 1                     │ 1
+       │                       │
+       │ *                     │ *
+   ┌────────────────┐          │
+   │ WorkspaceMember│◀─────────┘  (workspaceId)
+   └────────────────┘
+       │ *  (userId)
+       │ 1
+   ┌───────┐
+   │ User  │  (same User table)
+   └───────┘
+
+   Workspace 1 ──── * WorkspaceInvitation * ──── 1 User (invitedBy)
+```
+
+- **User → WorkspaceMember:** one-to-many.
+- **Workspace → WorkspaceMember:** one-to-many.
+- **User ↔ Workspace:** many-to-many through WorkspaceMember.
+- **Workspace → creator:** many-to-one via `createdBy`.
+- **Workspace → WorkspaceInvitation:** one-to-many.
+
+## Why Membership Is a Separate Collection
+
+- It is a many-to-many relationship with **per-link attributes** (role, status, joinedAt).
+- Unbounded embedded arrays risk the 16 MB document limit.
+- Both query directions stay cheap and indexed.
+- Concurrent member updates touch one small document, not a shared Workspace.
+- A compound unique index enforces duplicate prevention at the database level.
+
+## Planned Entities (future modules)
+
+Property, Unit, Tenant, Lease, Payment, MaintenanceRequest, RentalApplication,
+PropertyEnquiry, PropertyViewing, TenantInvitation, TenantAccessRequest.
+
+Workspace-owned records will carry `workspaceId` and be queried only within a
+verified workspace context.

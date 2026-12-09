@@ -1,0 +1,292 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link, useParams } from "react-router-dom";
+
+import {
+  createInvitationRequest,
+  getWorkspaceDetailsRequest,
+  listMembersRequest,
+  updateMemberStatusRequest,
+} from "../services/workspaces";
+import { getErrorMessage } from "../utils/getErrorMessage";
+import type {
+  MembershipStatus,
+  WorkspaceDetails,
+  WorkspaceMemberItem,
+  WorkspaceRole,
+} from "../types/workspace";
+
+const INVITABLE_ROLES: WorkspaceRole[] = [
+  "ADMIN",
+  "MANAGER",
+  "STAFF",
+  "VIEWER",
+];
+
+const fetchWorkspaceData = async (workspaceId: string) => {
+  const [details, memberList] = await Promise.all([
+    getWorkspaceDetailsRequest(workspaceId),
+    listMembersRequest(workspaceId),
+  ]);
+
+  return { workspace: details.workspace, members: memberList.members };
+};
+
+function WorkspaceDashboardPage() {
+  const { workspaceId } = useParams<{ workspaceId: string }>();
+
+  const [workspace, setWorkspace] = useState<WorkspaceDetails | null>(null);
+  const [members, setMembers] = useState<WorkspaceMemberItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<WorkspaceRole>("VIEWER");
+  const [inviteError, setInviteError] = useState("");
+  const [inviteMessage, setInviteMessage] = useState("");
+  const [inviteToken, setInviteToken] = useState("");
+
+  const load = useCallback(async () => {
+    if (!workspaceId) {
+      return;
+    }
+
+    setIsLoading(true);
+    setError("");
+
+    try {
+      const data = await fetchWorkspaceData(workspaceId);
+      setWorkspace(data.workspace);
+      setMembers(data.members);
+    } catch (loadError) {
+      setError(getErrorMessage(loadError));
+    } finally {
+      setIsLoading(false);
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    if (!workspaceId) {
+      return;
+    }
+
+    let isActive = true;
+
+    const run = async () => {
+      await Promise.resolve();
+
+      if (!isActive) {
+        return;
+      }
+
+      setIsLoading(true);
+      setError("");
+
+      try {
+        const data = await fetchWorkspaceData(workspaceId);
+
+        if (!isActive) {
+          return;
+        }
+
+        setWorkspace(data.workspace);
+        setMembers(data.members);
+      } catch (loadError) {
+        if (isActive) {
+          setError(getErrorMessage(loadError));
+        }
+      } finally {
+        if (isActive) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void run();
+
+    return () => {
+      isActive = false;
+    };
+  }, [workspaceId]);
+
+  const handleInvite = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    if (!workspaceId) {
+      return;
+    }
+
+    setInviteError("");
+    setInviteMessage("");
+    setInviteToken("");
+
+    try {
+      const data = await createInvitationRequest(workspaceId, {
+        email: inviteEmail,
+        role: inviteRole,
+      });
+      setInviteMessage(data.message);
+      setInviteToken(data.invitationToken ?? "");
+      setInviteEmail("");
+    } catch (inviteRequestError) {
+      setInviteError(getErrorMessage(inviteRequestError));
+    }
+  };
+
+  const toggleMemberStatus = async (member: WorkspaceMemberItem) => {
+    if (!workspaceId) {
+      return;
+    }
+
+    const nextStatus: Extract<MembershipStatus, "ACTIVE" | "SUSPENDED"> =
+      member.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
+
+    try {
+      await updateMemberStatusRequest(workspaceId, member.id, nextStatus);
+      await load();
+    } catch (updateError) {
+      setError(getErrorMessage(updateError));
+    }
+  };
+
+  if (isLoading) {
+    return <p style={{ padding: "2rem", fontFamily: "system-ui" }}>Loading...</p>;
+  }
+
+  if (error) {
+    return (
+      <div style={{ padding: "2rem", fontFamily: "system-ui" }}>
+        <p style={{ color: "crimson" }}>{error}</p>
+        <Link to="/workspaces">Back to workspaces</Link>
+      </div>
+    );
+  }
+
+  if (!workspace) {
+    return null;
+  }
+
+  const canManage = workspace.role === "OWNER" || workspace.role === "ADMIN";
+
+  return (
+    <div style={{ maxWidth: 760, margin: "3rem auto", fontFamily: "system-ui" }}>
+      <Link to="/workspaces">← Back to workspaces</Link>
+
+      <h1>{workspace.name}</h1>
+
+      <ul style={{ listStyle: "none", padding: 0, lineHeight: 1.8 }}>
+        <li>
+          <strong>Type:</strong> {workspace.type}
+        </li>
+        <li>
+          <strong>Status:</strong> {workspace.status}
+        </li>
+        <li>
+          <strong>Your role:</strong> {workspace.role}
+        </li>
+        <li>
+          <strong>Active members:</strong> {workspace.memberCount}
+        </li>
+        <li>
+          <strong>Created:</strong>{" "}
+          {new Date(workspace.createdAt).toLocaleDateString()}
+        </li>
+      </ul>
+
+      <section style={{ marginTop: "2rem" }}>
+        <h2>Members</h2>
+
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr style={{ textAlign: "left", borderBottom: "1px solid #ccc" }}>
+              <th style={{ padding: "0.5rem" }}>Name</th>
+              <th style={{ padding: "0.5rem" }}>Email</th>
+              <th style={{ padding: "0.5rem" }}>Role</th>
+              <th style={{ padding: "0.5rem" }}>Status</th>
+              {canManage ? <th style={{ padding: "0.5rem" }}>Actions</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {members.map((member) => (
+              <tr key={member.id} style={{ borderBottom: "1px solid #eee" }}>
+                <td style={{ padding: "0.5rem" }}>{member.user.name}</td>
+                <td style={{ padding: "0.5rem" }}>{member.user.email}</td>
+                <td style={{ padding: "0.5rem" }}>{member.role}</td>
+                <td style={{ padding: "0.5rem" }}>{member.status}</td>
+                {canManage ? (
+                  <td style={{ padding: "0.5rem" }}>
+                    {member.role === "OWNER" ? (
+                      <span style={{ color: "#999" }}>—</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => toggleMemberStatus(member)}
+                      >
+                        {member.status === "ACTIVE" ? "Suspend" : "Activate"}
+                      </button>
+                    )}
+                  </td>
+                ) : null}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      {canManage ? (
+        <section style={{ marginTop: "2rem" }}>
+          <h2>Invite a member</h2>
+
+          <form onSubmit={handleInvite}>
+            <div style={{ marginBottom: "1rem" }}>
+              <label htmlFor="invite-email">Email</label>
+              <input
+                id="invite-email"
+                type="email"
+                value={inviteEmail}
+                onChange={(event) => setInviteEmail(event.target.value)}
+                required
+                style={{ width: "100%", padding: "0.5rem" }}
+              />
+            </div>
+
+            <div style={{ marginBottom: "1rem" }}>
+              <label htmlFor="invite-role">Role</label>
+              <select
+                id="invite-role"
+                value={inviteRole}
+                onChange={(event) =>
+                  setInviteRole(event.target.value as WorkspaceRole)
+                }
+                style={{ width: "100%", padding: "0.5rem" }}
+              >
+                {INVITABLE_ROLES.map((role) => (
+                  <option key={role} value={role}>
+                    {role}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {inviteError ? (
+              <p style={{ color: "crimson" }}>{inviteError}</p>
+            ) : null}
+            {inviteMessage ? (
+              <p style={{ color: "green" }}>{inviteMessage}</p>
+            ) : null}
+            {inviteToken ? (
+              <p>
+                Development invitation token: <code>{inviteToken}</code>
+              </p>
+            ) : null}
+
+            <button type="submit" style={{ padding: "0.5rem 1rem" }}>
+              Send invitation
+            </button>
+          </form>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+export default WorkspaceDashboardPage;
