@@ -4,11 +4,14 @@ import { Link, useParams } from "react-router-dom";
 import {
   createInvitationRequest,
   getWorkspaceDetailsRequest,
+  listInvitationsRequest,
   listMembersRequest,
+  resendInvitationRequest,
   updateMemberStatusRequest,
 } from "../services/workspaces";
 import { getErrorMessage } from "../utils/getErrorMessage";
 import type {
+  InvitationItem,
   MembershipStatus,
   WorkspaceDetails,
   WorkspaceMemberItem,
@@ -23,12 +26,22 @@ const INVITABLE_ROLES: WorkspaceRole[] = [
 ];
 
 const fetchWorkspaceData = async (workspaceId: string) => {
-  const [details, memberList] = await Promise.all([
-    getWorkspaceDetailsRequest(workspaceId),
+  const details = await getWorkspaceDetailsRequest(workspaceId);
+  const canManage =
+    details.workspace.role === "OWNER" || details.workspace.role === "ADMIN";
+
+  const [memberList, invitationList] = await Promise.all([
     listMembersRequest(workspaceId),
+    canManage
+      ? listInvitationsRequest(workspaceId)
+      : Promise.resolve({ success: true, invitations: [] as InvitationItem[] }),
   ]);
 
-  return { workspace: details.workspace, members: memberList.members };
+  return {
+    workspace: details.workspace,
+    members: memberList.members,
+    invitations: invitationList.invitations,
+  };
 };
 
 function WorkspaceDashboardPage() {
@@ -43,7 +56,11 @@ function WorkspaceDashboardPage() {
   const [inviteRole, setInviteRole] = useState<WorkspaceRole>("VIEWER");
   const [inviteError, setInviteError] = useState("");
   const [inviteMessage, setInviteMessage] = useState("");
+  const [inviteWarning, setInviteWarning] = useState("");
   const [inviteToken, setInviteToken] = useState("");
+  const [isInviting, setIsInviting] = useState(false);
+  const [invitations, setInvitations] = useState<InvitationItem[]>([]);
+  const [resendingId, setResendingId] = useState("");
 
   const load = useCallback(async () => {
     if (!workspaceId) {
@@ -57,6 +74,7 @@ function WorkspaceDashboardPage() {
       const data = await fetchWorkspaceData(workspaceId);
       setWorkspace(data.workspace);
       setMembers(data.members);
+      setInvitations(data.invitations);
     } catch (loadError) {
       setError(getErrorMessage(loadError));
     } finally {
@@ -90,6 +108,7 @@ function WorkspaceDashboardPage() {
 
         setWorkspace(data.workspace);
         setMembers(data.members);
+        setInvitations(data.invitations);
       } catch (loadError) {
         if (isActive) {
           setError(getErrorMessage(loadError));
@@ -117,7 +136,9 @@ function WorkspaceDashboardPage() {
 
     setInviteError("");
     setInviteMessage("");
+    setInviteWarning("");
     setInviteToken("");
+    setIsInviting(true);
 
     try {
       const data = await createInvitationRequest(workspaceId, {
@@ -125,10 +146,38 @@ function WorkspaceDashboardPage() {
         role: inviteRole,
       });
       setInviteMessage(data.message);
+      setInviteWarning(data.emailSent ? "" : (data.warning ?? ""));
       setInviteToken(data.invitationToken ?? "");
       setInviteEmail("");
+      await load();
     } catch (inviteRequestError) {
       setInviteError(getErrorMessage(inviteRequestError));
+    } finally {
+      setIsInviting(false);
+    }
+  };
+
+  const handleResend = async (invitation: InvitationItem) => {
+    if (!workspaceId) {
+      return;
+    }
+
+    setInviteError("");
+    setInviteMessage("");
+    setInviteWarning("");
+    setInviteToken("");
+    setResendingId(invitation.id);
+
+    try {
+      const data = await resendInvitationRequest(workspaceId, invitation.id);
+      setInviteMessage(data.message);
+      setInviteWarning(data.emailSent ? "" : (data.warning ?? ""));
+      setInviteToken(data.invitationToken ?? "");
+      await load();
+    } catch (resendError) {
+      setInviteError(getErrorMessage(resendError));
+    } finally {
+      setResendingId("");
     }
   };
 
@@ -234,6 +283,52 @@ function WorkspaceDashboardPage() {
 
       {canManage ? (
         <section style={{ marginTop: "2rem" }}>
+          <h2>Pending invitations</h2>
+
+          {invitations.length === 0 ? (
+            <p style={{ color: "#666" }}>No pending invitations.</p>
+          ) : (
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr style={{ textAlign: "left", borderBottom: "1px solid #ccc" }}>
+                  <th style={{ padding: "0.5rem" }}>Email</th>
+                  <th style={{ padding: "0.5rem" }}>Role</th>
+                  <th style={{ padding: "0.5rem" }}>Expires</th>
+                  <th style={{ padding: "0.5rem" }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invitations.map((invitation) => (
+                  <tr
+                    key={invitation.id}
+                    style={{ borderBottom: "1px solid #eee" }}
+                  >
+                    <td style={{ padding: "0.5rem" }}>{invitation.email}</td>
+                    <td style={{ padding: "0.5rem" }}>{invitation.role}</td>
+                    <td style={{ padding: "0.5rem" }}>
+                      {new Date(invitation.expiresAt).toLocaleString()}
+                    </td>
+                    <td style={{ padding: "0.5rem" }}>
+                      <button
+                        type="button"
+                        onClick={() => handleResend(invitation)}
+                        disabled={resendingId === invitation.id}
+                      >
+                        {resendingId === invitation.id
+                          ? "Sending..."
+                          : "Resend"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      ) : null}
+
+      {canManage ? (
+        <section style={{ marginTop: "2rem" }}>
           <h2>Invite a member</h2>
 
           <form onSubmit={handleInvite}>
@@ -273,14 +368,25 @@ function WorkspaceDashboardPage() {
             {inviteMessage ? (
               <p style={{ color: "green" }}>{inviteMessage}</p>
             ) : null}
+            {inviteWarning ? (
+              <p style={{ color: "#b45309" }}>{inviteWarning}</p>
+            ) : null}
             {inviteToken ? (
               <p>
                 Development invitation token: <code>{inviteToken}</code>
+                <br />
+                <a href={`/accept-invitation?token=${inviteToken}`}>
+                  Open invitation link
+                </a>
               </p>
             ) : null}
 
-            <button type="submit" style={{ padding: "0.5rem 1rem" }}>
-              Send invitation
+            <button
+              type="submit"
+              disabled={isInviting}
+              style={{ padding: "0.5rem 1rem" }}
+            >
+              {isInviting ? "Sending..." : "Send invitation"}
             </button>
           </form>
         </section>

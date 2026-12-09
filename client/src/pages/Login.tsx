@@ -1,12 +1,16 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { useAuth } from "../context/auth-context";
 import { getErrorMessage } from "../utils/getErrorMessage";
+import { getSafeRedirect } from "../utils/redirect";
 
 function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirectTo = getSafeRedirect(searchParams.get("redirect"));
+  const rawRedirect = searchParams.get("redirect");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -20,7 +24,7 @@ function LoginPage() {
 
     try {
       await login(email, password);
-      navigate("/dashboard", { replace: true });
+      navigate(redirectTo, { replace: true });
     } catch (submitError) {
       setError(getErrorMessage(submitError));
     } finally {
@@ -71,7 +75,16 @@ function LoginPage() {
       </form>
 
       <p>
-        Need an account? <Link to="/register">Register</Link>
+        Need an account?{" "}
+        <Link
+          to={
+            rawRedirect
+              ? `/register?redirect=${encodeURIComponent(rawRedirect)}`
+              : "/register"
+          }
+        >
+          Register
+        </Link>
       </p>
     </div>
   );

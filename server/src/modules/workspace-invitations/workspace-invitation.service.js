@@ -5,13 +5,58 @@ const Workspace = require("../workspaces/workspace.model");
 const WorkspaceMember = require("../workspace-members/workspace-member.model");
 const User = require("../users/user.model");
 const runAtomic = require("../../utils/transaction");
+const {
+  buildInvitationEmail,
+} = require("../../templates/invitation.template");
+const { sendEmail } = require("../../services/email.service");
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const hashToken = (token) =>
   crypto.createHash("sha256").update(token).digest("hex");
 
-const createInvitation = async ({ workspaceId, email, role, invitedBy }) => {
+const deliverInvitationEmail = async ({
+  invitation,
+  workspaceName,
+  inviterName,
+  rawToken,
+}) => {
+  try {
+    const { subject, html, text } = buildInvitationEmail({
+      workspaceName,
+      inviterName,
+      recipientEmail: invitation.email,
+      role: invitation.role,
+      rawToken,
+      expiresAt: invitation.expiresAt,
+      appBaseUrl: process.env.APP_BASE_URL,
+    });
+
+    const result = await sendEmail({
+      to: invitation.email,
+      subject,
+      html,
+      text,
+    });
+
+    return { emailSent: true, messageId: result.messageId };
+  } catch (error) {
+    console.error("Invitation email not sent:", {
+      invitationId: invitation._id?.toString(),
+      reason: error.reason || error.code || "UNKNOWN",
+    });
+
+    return { emailSent: false };
+  }
+};
+
+const createInvitation = async ({
+  workspaceId,
+  workspaceName,
+  email,
+  role,
+  invitedBy,
+}) => {
   const existingUser = await User.findOne({ email });
 
   if (existingUser) {
@@ -58,12 +103,70 @@ const createInvitation = async ({ workspaceId, email, role, invitedBy }) => {
     workspaceId,
     email,
     role,
-    invitedBy,
+    invitedBy: invitedBy._id,
     tokenHash: hashToken(token),
     expiresAt,
   });
 
-  return { invitation, token };
+  const delivery = await deliverInvitationEmail({
+    invitation,
+    workspaceName,
+    inviterName: invitedBy.name,
+    rawToken: token,
+  });
+
+  return { invitation, token, ...delivery };
+};
+
+const resendInvitation = async ({
+  workspaceId,
+  workspaceName,
+  invitationId,
+  actor,
+}) => {
+  const invitation = await WorkspaceInvitation.findOne({
+    _id: invitationId,
+    workspaceId,
+  }).populate("invitedBy", "name");
+
+  if (!invitation) {
+    const error = new Error("Invitation not found");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  if (invitation.status === "ACCEPTED") {
+    const error = new Error("Invitation has already been accepted");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (invitation.status === "REVOKED") {
+    const error = new Error("Invitation has been revoked");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (invitation.status !== "PENDING") {
+    const error = new Error("Only pending invitations can be resent");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const token = crypto.randomBytes(32).toString("hex");
+
+  invitation.tokenHash = hashToken(token);
+  invitation.expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
+  await invitation.save();
+
+  const delivery = await deliverInvitationEmail({
+    invitation,
+    workspaceName,
+    inviterName: invitation.invitedBy?.name || actor.name,
+    rawToken: token,
+  });
+
+  return { invitation, token, ...delivery };
 };
 
 const acceptInvitation = async ({ token, user }) => {
@@ -197,6 +300,7 @@ const listInvitations = async (workspaceId) => {
 
 module.exports = {
   createInvitation,
+  resendInvitation,
   acceptInvitation,
   revokeInvitation,
   listInvitations,

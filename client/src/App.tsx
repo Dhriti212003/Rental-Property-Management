@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./context/AuthProvider";
 import { WorkspaceProvider } from "./context/WorkspaceProvider";
 import { useAuth } from "./context/auth-context";
+import AcceptInvitationPage from "./pages/AcceptInvitation";
 import LoginPage from "./pages/Login";
 import RegisterPage from "./pages/Register";
 import WorkspaceDashboardPage from "./pages/WorkspaceDashboard";
@@ -80,6 +81,7 @@ function App() {
                 </ProtectedRoute>
               }
             />
+            <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </WorkspaceProvider>

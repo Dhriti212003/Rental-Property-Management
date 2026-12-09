@@ -145,10 +145,73 @@ Reason:
 Returning `403` confirms the workspace exists, enabling enumeration. `404` reveals
 nothing; `403` is reserved for known memberships that are suspended or lack a role.
 
+## Decision 016: Nodemailer via a Reusable SMTP Transporter
+
+Decision:
+Send invitation email through a single cached Nodemailer transporter built from
+environment variables, wrapped by a provider-agnostic `sendEmail()` and separate
+HTML/text templates.
+
+Reason:
+A singleton avoids a TCP/TLS/auth handshake per email. Isolating SMTP in
+`config/email.js` lets production swap Gmail for a transactional provider without
+touching invitation logic, and templates keep presentation out of business logic.
+
+## Decision 017: Persist First, Email as a Non-Fatal Side Effect
+
+Decision:
+Save the invitation as `PENDING` before sending. On send failure, keep the row and
+return `201` with `success: true`, `emailSent: false` and a warning.
+
+Reason:
+The database is the source of truth; a transient SMTP error must not delete the
+invitation or force a duplicate. Returning `201` prevents clients from retrying and
+creating duplicates, while `emailSent: false` drives the resend affordance. A `502`
+was rejected because it implies the resource was not created.
+
+## Decision 018: Resend Rotates the Token on the Same Document
+
+Decision:
+Resend operates on an existing `PENDING` invitation: generate a new token/hash,
+renew `expiresAt` +7 days, and save the same document. Reject `ACCEPTED`/`REVOKED`.
+
+Reason:
+Rotating `tokenHash` invalidates the previous link and guarantees a single valid
+token, while updating in place avoids duplicate rows and respects the partial unique
+index. A dedicated resend preserves intent (same recipient/role), unlike creating a
+new invitation.
+
+## Decision 019: Rate Limit Invitation Create/Resend
+
+Decision:
+Apply `express-rate-limit` at 20 requests / 15 minutes per IP to create and resend.
+
+Reason:
+Prevents abuse of email sending and audit noise. IP-based limiting is adequate at
+this scale and protects unauthenticated bursts too; per-user quotas can come with the
+full RBAC work.
+
+## Decision 020: Dedicated Accept Route, Email Match Enforced Server-side
+
+Decision:
+The invite link targets a public React route `/accept-invitation?token=...`, which
+prompts login/register (preserving the token via a sanitized `redirect` param) and
+auto-accepts once authenticated.
+
+Reason:
+A single-purpose route keeps the flow testable without redesigning the workspaces UI.
+Security stays server-side: the authenticated user's email must equal the invitation
+email, so a forwarded or edited URL cannot grant access. Redirects are restricted to
+internal paths to prevent open redirects.
+
 ## Known Limitations / Deferred
 
-- No email delivery for invitations (token is returned in dev only).
-- No expiry sweep job; expired pending invitations are revoked lazily on re-invite.
+- Email delivery is inline (no queue/retry); a failed send must be resent manually
+  via the resend endpoint.
+- Email deliverability depends on the SMTP provider (Gmail in development);
+  production should use a transactional provider and a verified sending domain.
+- No expiry sweep job; expired pending invitations are revoked or renewed lazily on
+  the next invite/resend.
 - Full RBAC / permission matrix deferred to Module 3.
 - `withTransaction` may retry its callback; workspace creation is not explicitly
   idempotent, which is acceptable for this module.

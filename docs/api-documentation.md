@@ -140,12 +140,23 @@ Suspends or reactivates a membership.
 
 ## Invitations
 
-Invitation tokens are generated server-side (32 random bytes, hex), stored only as a
-SHA-256 hash, and expire after 7 days. In non-production environments the raw token
-is returned in the response for testing; in production it must be delivered by email.
+Invitation tokens are generated server-side (32 random bytes, hex) and stored only
+as a SHA-256 hash (`tokenHash`). They expire after 7 days. The raw token is embedded
+in the invitation email link (`${APP_BASE_URL}/accept-invitation?token=...`) and
+returned in the API response **only outside production** (`NODE_ENV !== "production"`)
+for testing. It is never stored or logged.
+
+Email is delivered through Nodemailer/SMTP. An invitation is persisted first; email
+delivery is attempted afterward and treated as a non-fatal side effect. If delivery
+fails, the invitation stays `PENDING` and the response reports `emailSent: false` so
+the owner can resend.
+
+Invitation creation and resend are rate limited to **20 requests per 15 minutes per
+IP**; exceeding it returns `429` with the standard error shape.
 
 ### POST /workspaces/:workspaceId/invitations
-- Auth: required + `OWNER`/`ADMIN`
+Creates an invitation and emails it. Auth: `OWNER`/`ADMIN`.
+
 - Body:
 
 ```json
@@ -155,32 +166,70 @@ is returned in the response for testing; in production it must be delivered by e
 `role` is one of `ADMIN`/`MANAGER`/`STAFF`/`VIEWER`.
 
 - Flow: reject if the email is already a member or a valid pending invitation
-  exists → generate token/hash/expiry → store invitation → respond with metadata
-  (and `invitationToken` outside production).
-- Response `201`:
+  exists → generate token/hash/expiry → save invitation (`PENDING`) → build email →
+  send via SMTP.
+- Response `201` — email delivered:
 
 ```json
 {
   "success": true,
-  "message": "Invitation created successfully",
-  "invitation": { "id": "...", "email": "manager@example.com", "role": "MANAGER", "status": "PENDING", "expiresAt": "..." },
-  "invitationToken": "<dev only>"
+  "emailSent": true,
+  "message": "Invitation sent successfully",
+  "invitation": { "id": "...", "email": "manager@example.com", "role": "MANAGER", "status": "PENDING", "expiresAt": "..." }
 }
 ```
 
-- Errors: `400`, `401`, `403`, `409` already a member / pending invitation.
+- Response `201` — saved, but email delivery failed (invitation preserved, resendable):
+
+```json
+{
+  "success": true,
+  "emailSent": false,
+  "message": "Invitation created, but the email could not be sent",
+  "warning": "The invitation was saved in PENDING status. Use resend to try again.",
+  "invitation": { "id": "...", "email": "manager@example.com", "role": "MANAGER", "status": "PENDING", "expiresAt": "..." }
+}
+```
+
+- In non-production both variants also include `invitationToken` (raw token).
+- Errors: `400` validation, `401`, `403` role, `404` not a member / workspace,
+  `409` already a member / active invitation exists, `429` rate limited.
 
 ### GET /workspaces/:workspaceId/invitations
-Lists pending invitations. Auth: `OWNER`/`ADMIN`. `200 { invitations }`.
+Lists `PENDING` invitations. Auth: `OWNER`/`ADMIN`. `200 { success, invitations }`.
 
 ### DELETE /workspaces/:workspaceId/invitations/:invitationId
-Revokes a pending invitation. Auth: `OWNER`/`ADMIN`. `200`. Errors: `400` not
-pending, `404` not found.
+Revokes a pending invitation (`status → REVOKED`). Auth: `OWNER`/`ADMIN`. `200`.
+Errors: `400` not pending, `404` not found.
+
+### POST /workspaces/:workspaceId/invitations/:invitationId/resend
+Resends a pending invitation. Auth: `OWNER`/`ADMIN`. The invitation must belong to
+`:workspaceId`.
+
+- Rules: only `PENDING` can be resent (`ACCEPTED` → `400` "already been accepted",
+  `REVOKED` → `400` "revoked"). Resending generates a **new token**, overwrites
+  `tokenHash` (invalidating the previous link), and renews `expiresAt` +7 days on the
+  same document — no new row, never two valid tokens.
+- Response `200` — email delivered:
+
+```json
+{
+  "success": true,
+  "emailSent": true,
+  "message": "Invitation resent successfully",
+  "invitation": { "id": "...", "email": "manager@example.com", "role": "MANAGER", "status": "PENDING", "expiresAt": "..." }
+}
+```
+
+- Email failure returns `200` with `emailSent: false` and a `warning`; the renewed
+  invitation remains `PENDING`. In non-production the raw `invitationToken` is
+  returned.
+- Errors: `400` invalid id / accepted / revoked, `401`, `403`, `404` not found /
+  not a member, `429` rate limited.
 
 ### POST /invitations/accept
 Accepts an invitation for the currently authenticated user.
 
-- Auth: required
 - Body: `{ "token": "<64 hex chars>" }`
 - Rules: token hash must match a `PENDING`, unexpired invitation; the invitation
   email must equal the authenticated user's email; the workspace must be ACTIVE.
@@ -196,5 +245,9 @@ Accepts an invitation for the currently authenticated user.
 }
 ```
 
-- Errors: `400` invalid/expired token, `401`, `403` email mismatch, `404` workspace
-  unavailable, `409` already a member.
+- Errors: `400` invalid/expired/used/revoked token, `401`, `403` email mismatch or
+  inactive account, `404` workspace unavailable, `409` already a member.
+
+The frontend accept page is the React route `GET /accept-invitation?token=...` (not
+under `/api`). It preserves the token through login/register and auto-accepts once
+authenticated. Email matching is enforced by the backend, not the page.

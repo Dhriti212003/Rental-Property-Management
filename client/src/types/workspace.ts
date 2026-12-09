@@ -71,15 +71,36 @@ export interface ListMembersResponse {
 
 export interface CreateInvitationResponse {
   success: boolean;
+  emailSent: boolean;
   message: string;
-  invitation: {
-    id: string;
-    email: string;
-    role: WorkspaceRole;
-    status: string;
-    expiresAt: string;
-  };
+  warning?: string;
+  invitation: InvitationItem;
   invitationToken?: string;
+}
+
+export type InvitationStatus = "PENDING" | "ACCEPTED" | "REVOKED";
+
+export interface InvitationItem {
+  id: string;
+  email: string;
+  role: WorkspaceRole;
+  status: InvitationStatus;
+  expiresAt: string;
+  createdAt?: string;
+}
+
+export interface ResendInvitationResponse {
+  success: boolean;
+  emailSent: boolean;
+  message: string;
+  warning?: string;
+  invitation: InvitationItem;
+  invitationToken?: string;
+}
+
+export interface ListInvitationsResponse {
+  success: boolean;
+  invitations: InvitationItem[];
 }
 
 export interface AcceptInvitationResponse {

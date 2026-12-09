@@ -57,9 +57,9 @@ Indexes:
 | `workspaceId` | ObjectId → Workspace | Required |
 | `email` | String | Required, lowercase, trimmed, max 254 |
 | `role` | String | Enum workspace roles (invitable subset enforced in validation) |
-| `invitedBy` | ObjectId → User | Required |
-| `tokenHash` | String | SHA-256 of the raw token, `select: false` |
-| `expiresAt` | Date | Required (7 days from creation) |
+| `invitedBy` | ObjectId → User | Required; who originally issued the invitation (unchanged on resend) |
+| `tokenHash` | String | SHA-256 of the raw token, `select: false`; rotated on resend |
+| `expiresAt` | Date | Required; 7 days from creation, renewed on resend |
 | `status` | String | Enum `PENDING`/`ACCEPTED`/`REVOKED`, default `PENDING` |
 | `createdAt` / `updatedAt` | Date | timestamps |
 
@@ -70,18 +70,25 @@ Indexes:
   one active invite per email per workspace.
 - `{ workspaceId: 1, status: 1 }`.
 
+The raw invitation token is **never persisted**: only `tokenHash` is stored. The
+`email` field is the intended recipient and is not a foreign key — it may or may
+not belong to an existing `User` at invite time. On acceptance the authenticated
+user's email must equal this value. Resending rotates `tokenHash` and renews
+`expiresAt` on the same document, so at most one token is ever valid. No email
+content or delivery logs are stored in the database.
+
 ## Relationships / ER Diagram
 
 ```
-                 creates (1..*)
-   ┌───────┐ 1        *   ┌───────────┐
-   │ User  │──────────────│ Workspace │
-   └───────┘              └───────────┘
-       │ 1                     │ 1
-       │                       │
-       │ *                     │ *
-   ┌────────────────┐          │
-   │ WorkspaceMember│◀─────────┘  (workspaceId)
+                    creates (1..*)
+   ┌───────┐ 1              *   ┌───────────┐
+   │ User  │────────────────────│ Workspace │
+   └───────┘                    └───────────┘
+       │ 1                          │ 1
+       │                            │
+       │ *                          │ *
+   ┌────────────────┐               │
+   │ WorkspaceMember│◀──────────────┘  (workspaceId)
    └────────────────┘
        │ *  (userId)
        │ 1
@@ -89,7 +96,15 @@ Indexes:
    │ User  │  (same User table)
    └───────┘
 
-   Workspace 1 ──── * WorkspaceInvitation * ──── 1 User (invitedBy)
+   Workspace 1 ──── *  WorkspaceInvitation
+                             │ *  (invitedBy)
+                             │ 1
+                        ┌───────┐
+                        │ User  │
+                        └───────┘
+
+   WorkspaceInvitation.email ──(intended recipient)──▶ resolves to a User only
+                                                       at acceptance (email match)
 ```
 
 - **User → WorkspaceMember:** one-to-many.
@@ -97,6 +112,11 @@ Indexes:
 - **User ↔ Workspace:** many-to-many through WorkspaceMember.
 - **Workspace → creator:** many-to-one via `createdBy`.
 - **Workspace → WorkspaceInvitation:** one-to-many.
+- **WorkspaceInvitation → invitedBy User:** many-to-one.
+- **WorkspaceInvitation → recipient:** by `email`, not a foreign key (the person
+  may not have registered yet); acceptance links it to a User.
+- **WorkspaceInvitation → WorkspaceMember (on accept):** creates or reactivates the
+  matching membership, then the invitation becomes `ACCEPTED`.
 
 ## Why Membership Is a Separate Collection
 

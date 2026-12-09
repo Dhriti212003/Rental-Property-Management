@@ -30,10 +30,12 @@ A request travels through these layers:
 2. Validation middleware (`utils/validate.js` + `*.validation.js`) - validates and normalizes input with Zod.
 3. Auth middleware (`middlewares/auth.middleware.js`) - verifies the JWT cookie, loads the user, enforces ACTIVE status, attaches `req.user`.
 4. Workspace middleware (`middlewares/workspace.middleware.js`) - verifies an ACTIVE membership for the user + `workspaceId`, attaches `req.workspace` and `req.membership`; optional role gate.
-5. Controller (`*.controller.js`) - HTTP concerns (status codes, cookies, response shape).
-6. Service (`*.service.js`) - business logic and database access.
-7. Model (`*.model.js`) - Mongoose schema, validation, and indexes.
-8. Error handling - not-found middleware for unmatched routes, centralized error middleware for thrown errors.
+5. Rate-limit middleware (`middlewares/rate-limit.middleware.js`) - throttles invitation create/resend per IP.
+6. Controller (`*.controller.js`) - HTTP concerns (status codes, cookies, response shape).
+7. Service (`*.service.js`) - business logic and database access.
+8. Email delivery (`config/email.js` + `services/email.service.js` + `templates/*.template.js`) - provider-agnostic sending invoked by the invitation service.
+9. Model (`*.model.js`) - Mongoose schema, validation, and indexes.
+10. Error handling - not-found middleware for unmatched routes, centralized error middleware for thrown errors.
 
 ## Authentication Flow (Module 1)
 
@@ -103,15 +105,121 @@ INVITED ──accept──▶ ACTIVE ──suspend──▶ SUSPENDED
 - Accepting creates/activates a `WorkspaceMember` and marks the invitation ACCEPTED.
 - A suspended membership is denied by the middleware and excluded from listing.
 
+## Invitation & Email Architecture (Module 2)
+
+Invitations are persisted before they are emailed, and email delivery is treated as a
+best-effort side effect rather than part of the database transaction.
+
+### Email components
+
+- `config/email.js` builds a **single cached Nodemailer transporter** from the SMTP
+  environment variables (validates required config, pooled connections, TLS 1.2+,
+  timeouts) and exposes `verifyEmailConnection()`. Reusing one transporter avoids a
+  TCP/TLS/auth handshake per email.
+- `services/email.service.js` exposes a provider-agnostic `sendEmail({ to, subject,
+  html, text })`. Swapping Gmail SMTP for another provider means changing only
+  `config/email.js`; invitation logic is untouched. It returns `{ success,
+  messageId, accepted, rejected }` and throws a sanitized `EmailDeliveryError` on
+  failure (never leaking SMTP details to clients).
+- `templates/invitation.template.js` builds the responsive HTML and plain-text body
+  from dynamic data, escaping all interpolated values and stripping CR/LF from the
+  subject (header-injection defense). The accept link is
+  `${APP_BASE_URL}/accept-invitation?token=<raw token>`.
+
+Credentials come from `server/.env` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
+`SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`, `APP_BASE_URL`) which is git-ignored.
+
+### Invitation creation flow
+
+```
+POST /api/workspaces/:workspaceId/invitations
+  → requireAuth → params/body validation → requireWorkspaceMember → OWNER/ADMIN
+  → rate limiter
+  → service.createInvitation
+      → reject already-member / active pending invite
+      → generate token (32 random bytes, hex), SHA-256 hash, expiresAt = now + 7d
+      → insert WorkspaceInvitation (PENDING, tokenHash only)
+      → build template → sendEmail (SMTP)
+  → 201 { success, emailSent, message, invitation, [warning], [invitationToken: dev] }
+```
+
+The invitation stays `PENDING`; a successful send does **not** mark it accepted
+(acceptance is a separate, authenticated action). If sending fails, the row is left
+intact (`PENDING`) and the response is still `201` with `emailSent: false` plus a
+`warning`; no duplicate is created and the owner can resend.
+
+### Resend flow
+
+```
+POST /api/workspaces/:workspaceId/invitations/:invitationId/resend
+  → requireAuth → params validation → requireWorkspaceMember → OWNER/ADMIN
+  → rate limiter
+  → service.resendInvitation (scoped to workspace)
+      → only PENDING allowed (ACCEPTED / REVOKED rejected)
+      → new token + hash, expiresAt renewed +7d, save (old token invalidated)
+      → build template → sendEmail
+  → 200 { success, emailSent, message, invitation, [warning], [invitationToken: dev] }
+```
+
+Rotating `tokenHash` on the same document guarantees at most one valid token and
+never creates duplicate invitations. Delivery failure leaves the renewed invite
+`PENDING` for another resend.
+
+### Invitation lifecycle
+
+```
+                    resend (rotate token, renew expiry)
+                    ┌──────────────────────────────┐
+                    ▼                              │
+   create ──▶ PENDING ──accept (email match)──▶ ACCEPTED ──▶ WorkspaceMember ACTIVE
+                │  │
+                │  └──revoke──────────────────▶ REVOKED
+                │
+                └──expire (past expiresAt)──▶ still PENDING but unusable;
+                                              resend renews it
+```
+
+- `ACCEPTED` and `REVOKED` are terminal.
+- Expired `PENDING` invitations are not swept by a job; the next invite/resend either
+  revokes or renews them, and acceptance rejects expired tokens.
+- The partial unique index `{ workspaceId, email } where status=PENDING` enforces one
+  active invitation per recipient per workspace.
+
+### Delivery reliability and rate limiting
+
+- No queue/Redis at this scale: email is sent inline after the DB write. This keeps
+  the stack simple; the trade-off is SMTP latency on the request path and a manual
+  resend when delivery fails (which is supported).
+- `express-rate-limit` throttles create and resend to 20 requests / 15 minutes per
+  IP, returning `429` in the standard error shape. This reduces invite spam and SMTP
+  abuse without per-user accounting yet.
+
+### Security properties
+
+- Raw tokens are never stored (hash only) and never logged; they are returned in API
+  responses only when `NODE_ENV !== "production"`.
+- The accept endpoint requires an authenticated user whose email equals the
+  invitation email, so possessing or modifying the link is not sufficient to join.
+- Accept errors are intentionally generic (`400`) for expired/used/revoked tokens to
+  avoid disclosing invitation state.
+- HTML email content escapes dynamic values; the subject strips CR/LF.
+- Logs include recipient and SMTP error codes but never passwords or tokens.
+
 ## Frontend Structure
 
 - `services/api.ts` - Axios instance with `withCredentials: true`.
-- `services/auth.ts`, `services/workspaces.ts` - typed API calls.
+- `services/auth.ts`, `services/workspaces.ts` - typed API calls (including invitation
+  create/list/resend).
 - `context/AuthProvider.tsx` - auth state + session restoration.
 - `context/WorkspaceProvider.tsx` - workspace list, active workspace, creation.
 - `pages/Workspaces.tsx` - list, create, accept invitation, logout.
-- `pages/WorkspaceDashboard.tsx` - workspace details, members, invitations.
-- `App.tsx` - routing with protected / public-only guards.
+- `pages/WorkspaceDashboard.tsx` - workspace details, members, pending invitations
+  list with resend, invite form with loading/error/failure-warning states.
+- `pages/AcceptInvitation.tsx` - public `/accept-invitation?token=...` page: reads the
+  token from the URL, prompts login/register when unauthenticated (preserving the
+  token), and auto-accepts once authenticated.
+- `utils/redirect.ts` - returns an internal-only redirect target after login/register.
+- `App.tsx` - routing with protected / public-only guards plus the public accept route.
 
 Authentication state answers "who am I"; workspace state answers "which tenancy
 am I currently viewing". They are separate contexts because a user can switch

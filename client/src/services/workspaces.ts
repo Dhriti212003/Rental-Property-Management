@@ -3,9 +3,11 @@ import type {
   AcceptInvitationResponse,
   CreateInvitationResponse,
   CreateWorkspaceResponse,
+  ListInvitationsResponse,
   ListMembersResponse,
   ListWorkspacesResponse,
   MembershipStatus,
+  ResendInvitationResponse,
   UpdateMemberResponse,
   WorkspaceDetailsResponse,
   WorkspaceRole,
@@ -53,6 +55,25 @@ export const createInvitationRequest = async (
   const { data } = await api.post<CreateInvitationResponse>(
     `/workspaces/${workspaceId}/invitations`,
     payload,
+  );
+  return data;
+};
+
+export const listInvitationsRequest = async (
+  workspaceId: string,
+): Promise<ListInvitationsResponse> => {
+  const { data } = await api.get<ListInvitationsResponse>(
+    `/workspaces/${workspaceId}/invitations`,
+  );
+  return data;
+};
+
+export const resendInvitationRequest = async (
+  workspaceId: string,
+  invitationId: string,
+): Promise<ResendInvitationResponse> => {
+  const { data } = await api.post<ResendInvitationResponse>(
+    `/workspaces/${workspaceId}/invitations/${invitationId}/resend`,
   );
   return data;
 };
