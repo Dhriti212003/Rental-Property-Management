@@ -1,23 +1,24 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  Link2Off,
+  Mail,
+  MailCheck,
+  ShieldAlert,
+  UserPlus,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { AuthLayout } from "../components/layout/AuthLayout";
+import { BrandMark } from "../components/layout/BrandMark";
+import { Alert } from "../components/ui/Alert";
+import { Button } from "../components/ui/Button";
+import { getButtonClassName } from "../components/ui/buttonStyles";
+import { LoadingState } from "../components/ui/LoadingState";
 import { useAuth } from "../context/auth-context";
 import { useWorkspaces } from "../context/workspace-context";
 import { acceptInvitationRequest } from "../services/workspaces";
 import { getErrorMessage } from "../utils/getErrorMessage";
-
-const Shell = ({ children }: { children: ReactNode }) => (
-  <div style={{ maxWidth: 520, margin: "4rem auto", fontFamily: "system-ui" }}>
-    {children}
-  </div>
-);
-
-const buttonStyle = {
-  display: "inline-block",
-  padding: "0.5rem 1rem",
-  borderRadius: 6,
-  textDecoration: "none",
-};
 
 function AcceptInvitationPage() {
   const [searchParams] = useSearchParams();
@@ -80,22 +81,37 @@ function AcceptInvitationPage() {
 
   if (!token) {
     return (
-      <Shell>
-        <h1>Invalid invitation link</h1>
-        <p>
-          This link is missing its invitation token. Please use the link from
-          your invitation email.
-        </p>
-        <Link to="/login">Go to login</Link>
-      </Shell>
+      <AuthLayout wide>
+        <div className="auth-card__brand">
+          <BrandMark />
+        </div>
+        <div className="auth-state">
+          <span className="auth-state__icon">
+            <Link2Off size={26} aria-hidden="true" />
+          </span>
+          <h1 className="auth-state__title">Invalid invitation link</h1>
+          <p className="auth-state__description">
+            This link is missing its invitation token. Please open the complete
+            link from your invitation email.
+          </p>
+          <div className="auth-state__actions">
+            <Link to="/login" className={getButtonClassName()}>
+              Go to login
+            </Link>
+          </div>
+        </div>
+      </AuthLayout>
     );
   }
 
   if (isLoading) {
     return (
-      <Shell>
-        <p>Loading...</p>
-      </Shell>
+      <AuthLayout wide>
+        <div className="auth-card__brand">
+          <BrandMark />
+        </div>
+        <LoadingState label="Checking your session..." />
+      </AuthLayout>
     );
   }
 
@@ -105,90 +121,121 @@ function AcceptInvitationPage() {
     const registerTo = `/register?redirect=${encodeURIComponent(redirect)}`;
 
     return (
-      <Shell>
-        <h1>You've been invited</h1>
-        <p>
-          You have been invited to collaborate in a property management
-          workspace on Rental Management System.
-        </p>
-        <p>
-          To accept the invitation, log in or create an account using the email
-          address this invitation was sent to.
-        </p>
-        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-          <Link
-            to={loginTo}
-            style={{
-              ...buttonStyle,
-              background: "#1d4ed8",
-              color: "#ffffff",
-            }}
-          >
-            Log in to accept
-          </Link>
-          <Link
-            to={registerTo}
-            style={{
-              ...buttonStyle,
-              border: "1px solid #1d4ed8",
-              color: "#1d4ed8",
-            }}
-          >
-            Create an account
-          </Link>
+      <AuthLayout wide>
+        <div className="auth-card__brand">
+          <BrandMark />
         </div>
-      </Shell>
+        <div className="auth-state">
+          <span className="auth-state__icon">
+            <Mail size={26} aria-hidden="true" />
+          </span>
+          <p className="ui-page-header__eyebrow">You have an invitation</p>
+          <h1 className="auth-state__title">Join your team workspace</h1>
+          <p className="auth-state__description">
+            You have been invited to collaborate on Rental Management. Log in or
+            create an account using the email address this invitation was sent
+            to.
+          </p>
+          <div className="auth-state__actions">
+            <Link to={loginTo} className={getButtonClassName()}>
+              Log in to accept
+            </Link>
+            <Link
+              to={registerTo}
+              className={getButtonClassName({ variant: "outline" })}
+            >
+              <UserPlus size={16} aria-hidden="true" />
+              Create an account
+            </Link>
+          </div>
+        </div>
+      </AuthLayout>
     );
   }
 
   if (state === "success") {
     return (
-      <Shell>
-        <h1>Invitation accepted</h1>
-        <p>
-          {workspaceName
-            ? `You are now a member of ${workspaceName}.`
-            : message}
-        </p>
-        <Link to="/workspaces">Go to your workspaces</Link>
-      </Shell>
+      <AuthLayout wide>
+        <div className="auth-card__brand">
+          <BrandMark />
+        </div>
+        <div className="auth-state">
+          <span className="auth-state__icon">
+            <MailCheck size={28} aria-hidden="true" />
+          </span>
+          <p className="ui-page-header__eyebrow">Invitation accepted</p>
+          <h1 className="auth-state__title">Welcome aboard</h1>
+          <p className="auth-state__description">
+            {workspaceName
+              ? `You are now a member of ${workspaceName}.`
+              : message}
+          </p>
+          <div className="auth-state__actions">
+            <Link to="/workspaces" className={getButtonClassName()}>
+              Go to your workspaces
+            </Link>
+          </div>
+        </div>
+      </AuthLayout>
     );
   }
 
   if (state === "error") {
     return (
-      <Shell>
-        <h1>Invitation not accepted</h1>
-        <p style={{ color: "crimson" }}>{message}</p>
-        <p style={{ color: "#555" }}>
-          Signed in as {user.email}. If this invitation was sent to a different
-          address, log in with that account and try again.
-        </p>
-        <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            onClick={handleSwitchAccount}
-            disabled={isLoggingOut}
-            style={{
-              ...buttonStyle,
-              border: "1px solid #1d4ed8",
-              color: "#1d4ed8",
-              background: "transparent",
-              cursor: "pointer",
-            }}
-          >
-            {isLoggingOut ? "Logging out..." : "Log out and use another account"}
-          </button>
-          <Link to="/workspaces">Go to your workspaces</Link>
+      <AuthLayout wide>
+        <div className="auth-card__brand">
+          <BrandMark />
         </div>
-      </Shell>
+        <div className="auth-state">
+          <span className="auth-state__icon auth-state__icon--danger">
+            <ShieldAlert size={27} aria-hidden="true" />
+          </span>
+          <p className="ui-page-header__eyebrow">Invitation not accepted</p>
+          <h1 className="auth-state__title">We could not add you yet</h1>
+          <Alert tone="danger">{message}</Alert>
+          <p className="auth-state__description auth-state__description--spaced">
+            Signed in as {user.email}. If this invitation was sent to a
+            different address, log in with that account and try again.
+          </p>
+          <div className="auth-state__actions">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleSwitchAccount}
+              isLoading={isLoggingOut}
+              loadingLabel="Logging out..."
+            >
+              Log out and use another account
+            </Button>
+            <Link
+              to="/workspaces"
+              className={getButtonClassName({ variant: "ghost" })}
+            >
+              <ArrowLeft size={15} aria-hidden="true" />
+              Go to your workspaces
+            </Link>
+          </div>
+        </div>
+      </AuthLayout>
     );
   }
 
   return (
-    <Shell>
-      <p>Accepting your invitation...</p>
-    </Shell>
+    <AuthLayout wide>
+      <div className="auth-card__brand">
+        <BrandMark />
+      </div>
+      <div className="auth-state">
+        <span className="auth-state__icon">
+          <Mail size={26} aria-hidden="true" />
+        </span>
+        <h1 className="auth-state__title">Accepting your invitation</h1>
+        <p className="auth-state__description">
+          Verifying your invitation and adding you to the workspace...
+        </p>
+        <LoadingState label="Accepting invitation..." />
+      </div>
+    </AuthLayout>
   );
 }
 

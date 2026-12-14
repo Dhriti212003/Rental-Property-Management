@@ -1,7 +1,12 @@
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { PropertyForm } from "../components/properties/PropertyForm";
+import { Alert } from "../components/ui/Alert";
+import { getButtonClassName } from "../components/ui/buttonStyles";
+import { LoadingState } from "../components/ui/LoadingState";
+import { PageHeader } from "../components/ui/PageHeader";
 import {
   getPropertyRequest,
   updatePropertyRequest,
@@ -96,16 +101,33 @@ function EditPropertyPage() {
   };
 
   if (isLoading) {
-    return <p style={{ padding: "2rem", fontFamily: "system-ui" }}>Loading...</p>;
+    return <LoadingState label="Loading property..." />;
   }
 
   if (error) {
     return (
-      <div style={{ padding: "2rem", fontFamily: "system-ui" }}>
-        <p style={{ color: "crimson" }}>{error}</p>
-        <Link to={`/workspaces/${workspaceId}/properties`}>
-          Back to properties
-        </Link>
+      <div>
+        <PageHeader
+          title="Property unavailable"
+          description="The property could not be loaded."
+          breadcrumbs={[
+            { label: "Workspaces", to: "/workspaces" },
+            { label: "Workspace", to: `/workspaces/${workspaceId}` },
+            {
+              label: "Properties",
+              to: `/workspaces/${workspaceId}/properties`,
+            },
+            { label: "Edit property" },
+          ]}
+        />
+        <Alert tone="danger" title="Could not load this property">
+          {error}
+        </Alert>
+        <p className="u-mt-4">
+          <Link to={`/workspaces/${workspaceId}/properties`}>
+            Back to properties
+          </Link>
+        </p>
       </div>
     );
   }
@@ -115,11 +137,34 @@ function EditPropertyPage() {
   }
 
   return (
-    <div style={{ maxWidth: 720, margin: "3rem auto", fontFamily: "system-ui" }}>
-      <Link to={`/workspaces/${workspaceId}/properties/${propertyId}`}>
-        ← Back to property
-      </Link>
-      <h1>Edit property</h1>
+    <div className="entity-form-page">
+      <PageHeader
+        eyebrow="Property settings"
+        title={`Edit ${property.name}`}
+        description="Update property details, address, amenities, and media. Changes apply immediately."
+        breadcrumbs={[
+          { label: "Workspaces", to: "/workspaces" },
+          { label: "Workspace", to: `/workspaces/${workspaceId}` },
+          {
+            label: "Properties",
+            to: `/workspaces/${workspaceId}/properties`,
+          },
+          {
+            label: property.name,
+            to: `/workspaces/${workspaceId}/properties/${propertyId}`,
+          },
+          { label: "Edit" },
+        ]}
+        actions={
+          <Link
+            to={`/workspaces/${workspaceId}/properties/${propertyId}`}
+            className={getButtonClassName({ variant: "outline" })}
+          >
+            <ArrowLeft size={15} aria-hidden="true" />
+            Back to property
+          </Link>
+        }
+      />
 
       <PropertyForm
         mode="edit"

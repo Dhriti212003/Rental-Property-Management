@@ -6,6 +6,11 @@ import type {
   UnitFormPayload,
   UnitType,
 } from "../../types/unit";
+import { formatEnum } from "../../utils/format";
+import { Alert } from "../ui/Alert";
+import { Button } from "../ui/Button";
+import { Field } from "../ui/Field";
+import { Input, Select, Textarea } from "../ui/inputs";
 
 const UNIT_TYPES: UnitType[] = [
   "STUDIO",
@@ -21,14 +26,6 @@ const UNIT_TYPES: UnitType[] = [
 const CREATABLE_STATUSES = ["AVAILABLE", "MAINTENANCE", "INACTIVE"] as const;
 
 type CreatableStatus = (typeof CREATABLE_STATUSES)[number];
-
-const fieldStyle = {
-  width: "100%",
-  padding: "0.5rem",
-  boxSizing: "border-box" as const,
-};
-
-const rowStyle = { marginBottom: "0.75rem" };
 
 const splitList = (value: string) =>
   value
@@ -140,194 +137,186 @@ export const UnitForm = ({
   };
 
   return (
-    <form onSubmit={handleSubmit}>
-      <div style={rowStyle}>
-        <label htmlFor="unit-number">Unit number</label>
-        <input
-          id="unit-number"
-          type="text"
-          value={unitNumber}
-          onChange={(event) => setUnitNumber(event.target.value)}
-          required
-          maxLength={30}
-          style={fieldStyle}
-        />
+    <form className="ui-stack" onSubmit={handleSubmit}>
+      <div className="ui-form-grid">
+        <Field htmlFor="unit-number" label="Unit number" required>
+          <Input
+            id="unit-number"
+            type="text"
+            value={unitNumber}
+            onChange={(event) => setUnitNumber(event.target.value)}
+            placeholder="e.g. A-101"
+            required
+            maxLength={30}
+          />
+        </Field>
+
+        <Field htmlFor="unit-type" label="Unit type">
+          <Select
+            id="unit-type"
+            value={unitType}
+            onChange={(event) => setUnitType(event.target.value as UnitType)}
+          >
+            {UNIT_TYPES.map((type) => (
+              <option key={type} value={type}>
+                {formatEnum(type)}
+              </option>
+            ))}
+          </Select>
+        </Field>
       </div>
 
-      <div style={rowStyle}>
-        <label htmlFor="unit-type">Unit type</label>
-        <select
-          id="unit-type"
-          value={unitType}
-          onChange={(event) => setUnitType(event.target.value as UnitType)}
-          style={fieldStyle}
-        >
-          {UNIT_TYPES.map((type) => (
-            <option key={type} value={type}>
-              {type}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div style={{ display: "flex", gap: "0.75rem", marginBottom: "0.75rem" }}>
-        <div style={{ flex: 1 }}>
-          <label htmlFor="unit-floor">Floor</label>
-          <input
+      <div className="ui-form-grid ui-form-grid--three">
+        <Field htmlFor="unit-floor" label="Floor">
+          <Input
             id="unit-floor"
             type="number"
             value={floor}
             onChange={(event) => setFloor(event.target.value)}
-            style={fieldStyle}
           />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label htmlFor="unit-bedrooms">Bedrooms</label>
-          <input
+        </Field>
+
+        <Field htmlFor="unit-bedrooms" label="Bedrooms">
+          <Input
             id="unit-bedrooms"
             type="number"
             min={0}
             value={bedrooms}
             onChange={(event) => setBedrooms(event.target.value)}
-            style={fieldStyle}
           />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label htmlFor="unit-bathrooms">Bathrooms</label>
-          <input
+        </Field>
+
+        <Field htmlFor="unit-bathrooms" label="Bathrooms">
+          <Input
             id="unit-bathrooms"
             type="number"
             min={0}
             step="0.5"
             value={bathrooms}
             onChange={(event) => setBathrooms(event.target.value)}
-            style={fieldStyle}
           />
-        </div>
+        </Field>
       </div>
 
-      <div style={{ display: "flex", gap: "0.75rem", marginBottom: "0.75rem" }}>
-        <div style={{ flex: 2 }}>
-          <label htmlFor="unit-area">Area</label>
-          <input
+      <div className="ui-form-grid ui-form-grid--three">
+        <Field htmlFor="unit-area" label="Area">
+          <Input
             id="unit-area"
             type="number"
             min={0}
             value={areaValue}
             onChange={(event) => setAreaValue(event.target.value)}
-            style={fieldStyle}
           />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label htmlFor="unit-area-unit">Area unit</label>
-          <select
+        </Field>
+
+        <Field htmlFor="unit-area-unit" label="Area unit">
+          <Select
             id="unit-area-unit"
             value={areaUnit}
             onChange={(event) =>
               setAreaUnit(event.target.value as UnitAreaUnit)
             }
-            style={fieldStyle}
           >
-            <option value="SQFT">SQFT</option>
-            <option value="SQM">SQM</option>
-          </select>
-        </div>
+            <option value="SQFT">Sq ft</option>
+            <option value="SQM">Sq m</option>
+          </Select>
+        </Field>
+
+        <Field htmlFor="unit-currency" label="Currency">
+          <Input
+            id="unit-currency"
+            type="text"
+            value={currency}
+            onChange={(event) => setCurrency(event.target.value)}
+            maxLength={3}
+          />
+        </Field>
       </div>
 
-      <div style={{ display: "flex", gap: "0.75rem", marginBottom: "0.75rem" }}>
-        <div style={{ flex: 1 }}>
-          <label htmlFor="unit-rent">Monthly rent</label>
-          <input
+      <div className="ui-form-grid">
+        <Field htmlFor="unit-rent" label="Monthly rent" required>
+          <Input
             id="unit-rent"
             type="number"
             min={0}
             value={monthlyRent}
             onChange={(event) => setMonthlyRent(event.target.value)}
             required
-            style={fieldStyle}
           />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label htmlFor="unit-deposit">Security deposit</label>
-          <input
+        </Field>
+
+        <Field htmlFor="unit-deposit" label="Security deposit">
+          <Input
             id="unit-deposit"
             type="number"
             min={0}
             value={securityDeposit}
             onChange={(event) => setSecurityDeposit(event.target.value)}
-            style={fieldStyle}
           />
-        </div>
-        <div style={{ flex: 1 }}>
-          <label htmlFor="unit-currency">Currency</label>
-          <input
-            id="unit-currency"
-            type="text"
-            value={currency}
-            onChange={(event) => setCurrency(event.target.value)}
-            maxLength={3}
-            style={fieldStyle}
-          />
-        </div>
+        </Field>
       </div>
 
       {mode === "create" ? (
-        <div style={rowStyle}>
-          <label htmlFor="unit-status">Initial status</label>
-          <select
+        <Field
+          htmlFor="unit-status"
+          label="Initial status"
+          hint="Units start as available unless you choose otherwise."
+        >
+          <Select
             id="unit-status"
             value={status}
             onChange={(event) =>
               setStatus(event.target.value as CreatableStatus)
             }
-            style={fieldStyle}
           >
             {CREATABLE_STATUSES.map((option) => (
               <option key={option} value={option}>
-                {option}
+                {formatEnum(option)}
               </option>
             ))}
-          </select>
-        </div>
+          </Select>
+        </Field>
       ) : null}
 
-      <div style={rowStyle}>
-        <label htmlFor="unit-amenities">Amenities (comma separated)</label>
-        <input
+      <Field
+        htmlFor="unit-amenities"
+        label="Amenities"
+        hint="Separate multiple amenities with commas."
+      >
+        <Input
           id="unit-amenities"
           type="text"
           value={amenities}
           onChange={(event) => setAmenities(event.target.value)}
-          style={fieldStyle}
+          placeholder="Balcony, Air conditioning, Parking"
         />
-      </div>
+      </Field>
 
-      <div style={rowStyle}>
-        <label htmlFor="unit-description">Description</label>
-        <textarea
+      <Field htmlFor="unit-description" label="Description">
+        <Textarea
           id="unit-description"
           value={description}
           onChange={(event) => setDescription(event.target.value)}
+          placeholder="Optional notes about this unit..."
           maxLength={2000}
-          rows={2}
-          style={fieldStyle}
+          rows={3}
         />
-      </div>
+      </Field>
 
-      {error ? <p style={{ color: "crimson" }}>{error}</p> : null}
+      {error ? <Alert tone="danger">{error}</Alert> : null}
 
-      <div style={{ display: "flex", gap: "0.5rem" }}>
-        <button
+      <div className="ui-inline">
+        <Button
           type="submit"
-          disabled={isSubmitting}
-          style={{ padding: "0.5rem 1rem" }}
+          isLoading={isSubmitting}
+          loadingLabel="Saving..."
         >
-          {isSubmitting ? "Saving..." : submitLabel}
-        </button>
+          {submitLabel}
+        </Button>
         {onCancel ? (
-          <button type="button" onClick={onCancel} style={{ padding: "0.5rem 1rem" }}>
+          <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
-          </button>
+          </Button>
         ) : null}
       </div>
     </form>

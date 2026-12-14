@@ -1,3 +1,20 @@
+import {
+  Archive,
+  ArrowLeft,
+  Building2,
+  CalendarDays,
+  Home,
+  Image as ImageIcon,
+  Layers,
+  MapPin,
+  Pencil,
+  Percent,
+  Plus,
+  RotateCcw,
+  Search,
+  Tag,
+  UserRound,
+} from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 
@@ -8,6 +25,23 @@ import {
 } from "../components/properties/PropertyStatusBadge";
 import { UnitForm } from "../components/units/UnitForm";
 import { UnitStatusBadge } from "../components/units/UnitStatusBadge";
+import { Alert } from "../components/ui/Alert";
+import { Badge } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
+import { getButtonClassName } from "../components/ui/buttonStyles";
+import {
+  Card,
+  CardBody,
+  CardHeader,
+} from "../components/ui/Card";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Field } from "../components/ui/Field";
+import { Input, Select } from "../components/ui/inputs";
+import { LoadingState } from "../components/ui/LoadingState";
+import { PageHeader } from "../components/ui/PageHeader";
+import { Pagination } from "../components/ui/Pagination";
+import { useToast } from "../components/ui/toast-context";
 import {
   getPropertyRequest,
   updatePropertyListingStatusRequest,
@@ -21,6 +55,11 @@ import {
   updateUnitStatusRequest,
 } from "../services/units";
 import { getErrorMessage } from "../utils/getErrorMessage";
+import {
+  formatDate,
+  formatDateTime,
+  formatEnum,
+} from "../utils/format";
 import type { PaginationMeta } from "../types/pagination";
 import type {
   Property,
@@ -90,6 +129,7 @@ function PropertyDetailsPage() {
     workspaceId: string;
     propertyId: string;
   }>();
+  const { showToast } = useToast();
 
   const [property, setProperty] = useState<Property | null>(null);
   const [summary, setSummary] = useState<PropertySummary | null>(null);
@@ -98,11 +138,11 @@ function PropertyDetailsPage() {
   const [propertyReload, setPropertyReload] = useState(0);
 
   const [actionError, setActionError] = useState("");
-  const [actionMessage, setActionMessage] = useState("");
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [listingDraft, setListingDraft] =
     useState<PropertyListingStatus>("UNLISTED");
   const [isUpdatingListing, setIsUpdatingListing] = useState(false);
+  const [showArchiveProperty, setShowArchiveProperty] = useState(false);
 
   const [units, setUnits] = useState<Unit[]>([]);
   const [unitPagination, setUnitPagination] = useState<PaginationMeta | null>(
@@ -122,6 +162,7 @@ function PropertyDetailsPage() {
   const [isSavingUnit, setIsSavingUnit] = useState(false);
   const [unitFormError, setUnitFormError] = useState("");
   const [updatingUnitId, setUpdatingUnitId] = useState("");
+  const [unitToArchive, setUnitToArchive] = useState<Unit | null>(null);
 
   useEffect(() => {
     if (!workspaceId || !propertyId) {
@@ -227,12 +268,11 @@ function PropertyDetailsPage() {
     }
 
     setActionError("");
-    setActionMessage("");
     setIsUpdatingStatus(true);
 
     try {
       await updatePropertyStatusRequest(workspaceId, property.id, status);
-      setActionMessage("Property status updated.");
+      showToast(`Property status changed to ${status.toLowerCase()}.`, "success");
       refreshAll();
     } catch (statusError) {
       setActionError(getErrorMessage(statusError));
@@ -242,18 +282,7 @@ function PropertyDetailsPage() {
   };
 
   const handleArchiveProperty = async () => {
-    if (!property) {
-      return;
-    }
-
-    if (
-      !window.confirm(
-        "Archive this property? This is only allowed when no units are occupied or reserved.",
-      )
-    ) {
-      return;
-    }
-
+    setShowArchiveProperty(false);
     await handlePropertyStatus("ARCHIVED");
   };
 
@@ -263,7 +292,6 @@ function PropertyDetailsPage() {
     }
 
     setActionError("");
-    setActionMessage("");
     setIsUpdatingListing(true);
 
     try {
@@ -272,7 +300,7 @@ function PropertyDetailsPage() {
         property.id,
         listingDraft,
       );
-      setActionMessage("Listing status updated.");
+      showToast("Listing status updated.", "success");
       refreshAll();
     } catch (listingError) {
       setActionError(getErrorMessage(listingError));
@@ -307,6 +335,7 @@ function PropertyDetailsPage() {
     try {
       await createUnitRequest(workspaceId, propertyId, input);
       setShowCreateUnit(false);
+      showToast("Unit created.", "success");
       refreshAll();
     } catch (createError) {
       setUnitFormError(getErrorMessage(createError));
@@ -345,6 +374,7 @@ function PropertyDetailsPage() {
         input,
       );
       setEditingUnit(null);
+      showToast("Unit updated.", "success");
       refreshAll();
     } catch (updateError) {
       setUnitFormError(getErrorMessage(updateError));
@@ -359,7 +389,6 @@ function PropertyDetailsPage() {
     }
 
     setActionError("");
-    setActionMessage("");
     setUpdatingUnitId(unit.id);
 
     try {
@@ -369,6 +398,7 @@ function PropertyDetailsPage() {
         unit.id,
         status,
       );
+      showToast(`Unit ${unit.unitNumber} is now ${status.toLowerCase()}.`, "success");
       refreshAll();
     } catch (statusError) {
       setActionError(getErrorMessage(statusError));
@@ -378,17 +408,13 @@ function PropertyDetailsPage() {
     }
   };
 
-  const handleArchiveUnit = async (unit: Unit) => {
-    if (!workspaceId || !propertyId) {
+  const handleArchiveUnit = async () => {
+    if (!workspaceId || !propertyId || !unitToArchive) {
       return;
     }
 
-    if (!window.confirm(`Archive unit ${unit.unitNumber}?`)) {
-      return;
-    }
-
+    const unit = unitToArchive;
     setActionError("");
-    setActionMessage("");
     setUpdatingUnitId(unit.id);
 
     try {
@@ -396,11 +422,13 @@ function PropertyDetailsPage() {
       if (editingUnit?.id === unit.id) {
         setEditingUnit(null);
       }
+      showToast(`Unit ${unit.unitNumber} archived.`, "success");
       refreshAll();
     } catch (archiveError) {
       setActionError(getErrorMessage(archiveError));
     } finally {
       setUpdatingUnitId("");
+      setUnitToArchive(null);
     }
   };
 
@@ -423,16 +451,33 @@ function PropertyDetailsPage() {
   };
 
   if (isLoading) {
-    return <p style={{ padding: "2rem", fontFamily: "system-ui" }}>Loading...</p>;
+    return <LoadingState label="Loading property..." />;
   }
 
   if (error) {
     return (
-      <div style={{ padding: "2rem", fontFamily: "system-ui" }}>
-        <p style={{ color: "crimson" }}>{error}</p>
-        <Link to={`/workspaces/${workspaceId}/properties`}>
-          Back to properties
-        </Link>
+      <div>
+        <PageHeader
+          title="Property unavailable"
+          description="The property details could not be loaded."
+          breadcrumbs={[
+            { label: "Workspaces", to: "/workspaces" },
+            { label: "Workspace", to: `/workspaces/${workspaceId}` },
+            {
+              label: "Properties",
+              to: `/workspaces/${workspaceId}/properties`,
+            },
+            { label: "Property" },
+          ]}
+        />
+        <Alert tone="danger" title="Could not load this property">
+          {error}
+        </Alert>
+        <p className="u-mt-4">
+          <Link to={`/workspaces/${workspaceId}/properties`}>
+            Back to properties
+          </Link>
+        </p>
       </div>
     );
   }
@@ -441,213 +486,369 @@ function PropertyDetailsPage() {
     return null;
   }
 
-  return (
-    <div style={{ maxWidth: 960, margin: "3rem auto", fontFamily: "system-ui" }}>
-      <Link to={`/workspaces/${workspaceId}/properties`}>
-        ← Back to properties
-      </Link>
+  const availableUnits = summary?.byStatus.AVAILABLE ?? 0;
+  const occupiedUnits = summary?.byStatus.OCCUPIED ?? 0;
+  const hasUnitFilters = Boolean(
+    unitFilters.search || unitFilters.status || unitFilters.unitType,
+  );
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-          gap: "1rem",
-        }}
-      >
-        <div>
-          <h1 style={{ marginBottom: 4 }}>{property.name}</h1>
-          <div style={{ display: "flex", gap: "0.4rem" }}>
+  return (
+    <div>
+      <PageHeader
+        eyebrow={formatEnum(property.propertyType ?? "OTHER")}
+        title={property.name}
+        titleMeta={
+          <>
             <PropertyStatusBadge status={property.status} />
             <ListingStatusBadge status={property.listingStatus} />
+          </>
+        }
+        description={formatAddress(property.address)}
+        breadcrumbs={[
+          { label: "Workspaces", to: "/workspaces" },
+          { label: "Workspace", to: `/workspaces/${workspaceId}` },
+          {
+            label: "Properties",
+            to: `/workspaces/${workspaceId}/properties`,
+          },
+          { label: property.name },
+        ]}
+        actions={
+          <>
+            <Link
+              to={`/workspaces/${workspaceId}/properties`}
+              className={getButtonClassName({ variant: "outline" })}
+            >
+              <ArrowLeft size={15} aria-hidden="true" />
+              Back to properties
+            </Link>
+            <Can permission="property:update">
+              <Link
+                to={`/workspaces/${workspaceId}/properties/${property.id}/edit`}
+                className={getButtonClassName()}
+              >
+                <Pencil size={15} aria-hidden="true" />
+                Edit property
+              </Link>
+            </Can>
+          </>
+        }
+      />
+
+      <section className="property-hero">
+        <span className="property-hero__icon">
+          <Building2 size={26} aria-hidden="true" />
+        </span>
+        <div className="property-hero__content">
+          <p className="property-hero__address">
+            <MapPin size={15} aria-hidden="true" />
+            <span>{formatAddress(property.address)}</span>
+          </p>
+          {property.description ? (
+            <p className="property-hero__description">{property.description}</p>
+          ) : (
+            <p className="property-hero__description text-muted">
+              No description has been added for this property yet.
+            </p>
+          )}
+          <div className="property-hero__meta">
+            <span>
+              <CalendarDays size={14} aria-hidden="true" />
+              Created {formatDate(property.createdAt)}
+            </span>
+            <span>
+              <Tag size={14} aria-hidden="true" />
+              {formatEnum(property.propertyType ?? "OTHER")}
+            </span>
+            <span>
+              <UserRound size={14} aria-hidden="true" />
+              {property.ownerUserId
+                ? "Owner assignment on file"
+                : "No owner assigned"}
+            </span>
           </div>
         </div>
-        <Can permission="property:update">
-          <Link
-            to={`/workspaces/${workspaceId}/properties/${property.id}/edit`}
-            style={{
-              padding: "0.5rem 1rem",
-              border: "1px solid #333",
-              borderRadius: 6,
-              textDecoration: "none",
-              color: "#111",
-            }}
-          >
-            Edit property
-          </Link>
-        </Can>
-      </div>
-
-      <ul style={{ listStyle: "none", padding: 0, lineHeight: 1.8 }}>
-        <li>
-          <strong>Type:</strong> {property.propertyType ?? "OTHER"}
-        </li>
-        <li>
-          <strong>Address:</strong> {formatAddress(property.address)}
-        </li>
-        <li>
-          <strong>Owner user id:</strong> {property.ownerUserId ?? "Not set"}
-        </li>
-        <li>
-          <strong>Created:</strong>{" "}
-          {new Date(property.createdAt).toLocaleString()}
-        </li>
-      </ul>
-
-      {property.description ? (
-        <p style={{ color: "#333" }}>{property.description}</p>
-      ) : null}
-
-      {property.amenities.length > 0 ? (
-        <p>
-          <strong>Amenities:</strong> {property.amenities.join(", ")}
-        </p>
-      ) : null}
-
-      {property.images.length > 0 ? (
-        <p>
-          <strong>Images:</strong>{" "}
-          {property.images.map((image, index) => (
-            <span key={`${image.url}-${index}`}>
-              <a href={image.url} target="_blank" rel="noreferrer">
-                {image.caption || image.url}
-              </a>
-              {index < property.images.length - 1 ? ", " : ""}
-            </span>
-          ))}
-        </p>
-      ) : null}
-
-      {summary ? (
-        <section style={{ marginTop: "2rem" }}>
-          <h2>Unit summary</h2>
-          <ul style={{ listStyle: "none", padding: 0, lineHeight: 1.8 }}>
-            <li>
-              <strong>Total units:</strong> {summary.totalUnits}
-            </li>
-            <li>
-              <strong>Occupancy:</strong> {summary.occupancyRate}%
-            </li>
-            <li>
-              <strong>By status:</strong>{" "}
-              {Object.entries(summary.byStatus)
-                .map(([status, count]) => `${status}: ${count}`)
-                .join(" · ")}
-            </li>
-          </ul>
-        </section>
-      ) : null}
-
-      <section style={{ marginTop: "2rem" }}>
-        <h2>Property controls</h2>
-
-        <Can permission="property:update">
-          {property.status !== "ARCHIVED" ? (
-            <button
-              type="button"
-              disabled={isUpdatingStatus}
-              onClick={() =>
-                handlePropertyStatus(
-                  property.status === "ACTIVE" ? "INACTIVE" : "ACTIVE",
-                )
-              }
-              style={{ padding: "0.4rem 0.9rem", marginRight: "0.5rem" }}
-            >
-              {property.status === "ACTIVE" ? "Deactivate" : "Activate"}
-            </button>
-          ) : (
-            <p style={{ color: "#666" }}>Archived properties are read-only.</p>
-          )}
-        </Can>
-
-        <Can permission="property:delete">
-          {property.status !== "ARCHIVED" ? (
-            <button
-              type="button"
-              disabled={isUpdatingStatus}
-              onClick={handleArchiveProperty}
-              style={{ padding: "0.4rem 0.9rem" }}
-            >
-              Archive property
-            </button>
-          ) : null}
-        </Can>
-
-        <Can permission="property:publish">
-          <div style={{ marginTop: "1rem" }}>
-            <label htmlFor="listing-status">Listing status</label>{" "}
-            <select
-              id="listing-status"
-              value={listingDraft}
-              onChange={(event) =>
-                setListingDraft(
-                  event.target.value as PropertyListingStatus,
-                )
-              }
-              style={{ padding: "0.35rem" }}
-            >
-              {LISTING_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>{" "}
-            <button
-              type="button"
-              disabled={
-                isUpdatingListing || listingDraft === property.listingStatus
-              }
-              onClick={handleListingUpdate}
-              style={{ padding: "0.4rem 0.9rem" }}
-            >
-              Update listing
-            </button>
-          </div>
-        </Can>
-
-        {actionError ? (
-          <p style={{ color: "crimson" }}>{actionError}</p>
-        ) : null}
-        {actionMessage ? (
-          <p style={{ color: "green" }}>{actionMessage}</p>
-        ) : null}
       </section>
 
-      <section style={{ marginTop: "2rem" }}>
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
-          <h2>Units</h2>
+      {summary ? (
+        <div className="ui-section">
+          <div className="ui-stat-grid">
+            <div className="ui-stat-card">
+              <div className="ui-stat-card__label">
+                <Layers size={14} aria-hidden="true" />
+                Total units
+              </div>
+              <p className="ui-stat-card__value">{summary.totalUnits}</p>
+              <p className="ui-stat-card__meta">Units in this property</p>
+            </div>
+            <div className="ui-stat-card">
+              <div className="ui-stat-card__label">
+                <Percent size={14} aria-hidden="true" />
+                Occupancy
+              </div>
+              <p className="ui-stat-card__value">{summary.occupancyRate}%</p>
+              <p className="ui-stat-card__meta">Currently occupied</p>
+            </div>
+            <div className="ui-stat-card">
+              <div className="ui-stat-card__label">
+                <Home size={14} aria-hidden="true" />
+                Available
+              </div>
+              <p className="ui-stat-card__value">{availableUnits}</p>
+              <p className="ui-stat-card__meta">Ready to rent</p>
+            </div>
+            <div className="ui-stat-card">
+              <div className="ui-stat-card__label">
+                <Building2 size={14} aria-hidden="true" />
+                Occupied
+              </div>
+              <p className="ui-stat-card__value">{occupiedUnits}</p>
+              <p className="ui-stat-card__meta">With active residents</p>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="property-detail-grid">
+        <div className="detail-stack">
+          <Card>
+            <CardHeader
+              title="Property information"
+              description="Address, ownership, and record details."
+            />
+            <CardBody>
+              <dl className="info-list">
+                <div className="info-list__row">
+                  <dt>Type</dt>
+                  <dd>{formatEnum(property.propertyType ?? "OTHER")}</dd>
+                </div>
+                <div className="info-list__row">
+                  <dt>Address</dt>
+                  <dd>{formatAddress(property.address)}</dd>
+                </div>
+                <div className="info-list__row">
+                  <dt>Owner</dt>
+                  <dd>
+                    {property.ownerUserId
+                      ? "Assigned to a workspace member"
+                      : "Unassigned"}
+                  </dd>
+                </div>
+                <div className="info-list__row">
+                  <dt>Status</dt>
+                  <dd>
+                    <PropertyStatusBadge status={property.status} />
+                  </dd>
+                </div>
+                <div className="info-list__row">
+                  <dt>Listing</dt>
+                  <dd>
+                    <ListingStatusBadge status={property.listingStatus} />
+                  </dd>
+                </div>
+                <div className="info-list__row">
+                  <dt>Created</dt>
+                  <dd>{formatDateTime(property.createdAt)}</dd>
+                </div>
+                <div className="info-list__row">
+                  <dt>Last updated</dt>
+                  <dd>{formatDateTime(property.updatedAt)}</dd>
+                </div>
+              </dl>
+            </CardBody>
+          </Card>
+
+          {property.amenities.length > 0 ? (
+            <Card>
+              <CardHeader
+                title="Amenities"
+                description="Features available at this property."
+              />
+              <CardBody>
+                <ul className="chip-list">
+                  {property.amenities.map((amenity) => (
+                    <li key={amenity}>{amenity}</li>
+                  ))}
+                </ul>
+              </CardBody>
+            </Card>
+          ) : null}
+
+          {property.images.length > 0 ? (
+            <Card>
+              <CardHeader
+                title="Media"
+                description="Reference images linked to this property."
+              />
+              <CardBody>
+                <ul className="image-link-list">
+                  {property.images.map((image, index) => (
+                    <li key={`${image.url}-${index}`}>
+                      <a href={image.url} target="_blank" rel="noreferrer">
+                        <ImageIcon size={15} aria-hidden="true" />
+                        {image.caption || image.url}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </CardBody>
+            </Card>
+          ) : null}
+        </div>
+
+        <div className="detail-stack">
+          <Card>
+            <CardHeader
+              title="Property controls"
+              description="Change lifecycle and publication state."
+            />
+            <CardBody>
+              <div className="property-controls">
+                <Can permission="property:update">
+                  <div className="control-group">
+                    <p className="control-group__label">Lifecycle</p>
+                    {property.status !== "ARCHIVED" ? (
+                      <div className="control-group__actions">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={isUpdatingStatus}
+                          onClick={() =>
+                            handlePropertyStatus(
+                              property.status === "ACTIVE"
+                                ? "INACTIVE"
+                                : "ACTIVE",
+                            )
+                          }
+                        >
+                          {property.status === "ACTIVE"
+                            ? "Deactivate"
+                            : "Activate"}
+                        </Button>
+                      </div>
+                    ) : (
+                      <p className="text-muted text-sm u-m-0">
+                        Archived properties are read-only.
+                      </p>
+                    )}
+                  </div>
+                </Can>
+
+                <Can permission="property:delete">
+                  {property.status !== "ARCHIVED" ? (
+                    <div className="control-group">
+                      <p className="control-group__label">Danger zone</p>
+                      <div className="control-group__actions">
+                        <Button
+                          type="button"
+                          variant="danger"
+                          disabled={isUpdatingStatus}
+                          onClick={() => setShowArchiveProperty(true)}
+                          icon={<Archive size={15} aria-hidden="true" />}
+                        >
+                          Archive property
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </Can>
+
+                <Can permission="property:publish">
+                  <div className="control-group">
+                    <p className="control-group__label">Listing status</p>
+                    <div className="listing-controls">
+                      <Field htmlFor="listing-status" label="Visibility">
+                        <Select
+                          id="listing-status"
+                          value={listingDraft}
+                          onChange={(event) =>
+                            setListingDraft(
+                              event.target.value as PropertyListingStatus,
+                            )
+                          }
+                        >
+                          {LISTING_OPTIONS.map((option) => (
+                            <option key={option} value={option}>
+                              {formatEnum(option)}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={
+                          isUpdatingListing ||
+                          listingDraft === property.listingStatus
+                        }
+                        onClick={handleListingUpdate}
+                        isLoading={isUpdatingListing}
+                        loadingLabel="Updating..."
+                      >
+                        Update listing
+                      </Button>
+                    </div>
+                  </div>
+                </Can>
+
+                {actionError ? <Alert tone="danger">{actionError}</Alert> : null}
+              </div>
+            </CardBody>
+          </Card>
+
+          {summary ? (
+            <Card soft>
+              <CardBody>
+                <div className="ui-stack ui-stack--sm">
+                  <div className="ui-inline">
+                    <Badge tone="neutral">
+                      {summary.totalUnits} units
+                    </Badge>
+                    <Badge tone="brand">
+                      {summary.occupancyRate}% occupied
+                    </Badge>
+                  </div>
+                  <p className="text-muted text-sm u-m-0">
+                    Unit counts update as units are added, archived, or change
+                    status.
+                  </p>
+                </div>
+              </CardBody>
+            </Card>
+          ) : null}
+        </div>
+      </div>
+
+      <section className="units-section">
+        <div className="units-header">
+          <div>
+            <h2 className="units-header__title">Units</h2>
+            <p className="units-header__description">
+              Manage individual units, rent, and availability for this property.
+            </p>
+          </div>
           <Can permission="unit:create">
-            <button
+            <Button
               type="button"
+              variant={showCreateUnit ? "outline" : "primary"}
               onClick={() => {
                 setShowCreateUnit((current) => !current);
                 setEditingUnit(null);
                 setUnitFormError("");
               }}
-              style={{ padding: "0.4rem 0.9rem" }}
+              icon={<Plus size={15} aria-hidden="true" />}
             >
               {showCreateUnit ? "Close form" : "Add unit"}
-            </button>
+            </Button>
           </Can>
         </div>
 
         <Can permission="unit:create">
           {showCreateUnit ? (
-            <div
-              style={{
-                border: "1px solid #ddd",
-                borderRadius: 8,
-                padding: "1rem",
-                marginBottom: "1rem",
-              }}
-            >
-              <h3 style={{ marginTop: 0 }}>New unit</h3>
+            <div className="unit-form-panel">
+              <div className="unit-form-panel__header">
+                <h3 className="unit-form-panel__title">New unit</h3>
+              </div>
               <UnitForm
                 mode="create"
                 submitLabel="Create unit"
@@ -662,17 +863,12 @@ function PropertyDetailsPage() {
 
         <Can permission="unit:update">
           {editingUnit ? (
-            <div
-              style={{
-                border: "1px solid #ddd",
-                borderRadius: 8,
-                padding: "1rem",
-                marginBottom: "1rem",
-              }}
-            >
-              <h3 style={{ marginTop: 0 }}>
-                Edit unit {editingUnit.unitNumber}
-              </h3>
+            <div className="unit-form-panel">
+              <div className="unit-form-panel__header">
+                <h3 className="unit-form-panel__title">
+                  Edit unit {editingUnit.unitNumber}
+                </h3>
+              </div>
               <UnitForm
                 mode="edit"
                 initialValues={editingUnit}
@@ -689,201 +885,232 @@ function PropertyDetailsPage() {
           ) : null}
         </Can>
 
-        <form
-          onSubmit={applyUnitFilters}
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: "0.5rem",
-            alignItems: "flex-end",
-            marginBottom: "1rem",
-          }}
-        >
-          <div>
-            <label htmlFor="unit-search">Search</label>
-            <br />
-            <input
-              id="unit-search"
-              type="text"
-              value={draftUnitSearch}
-              onChange={(event) => setDraftUnitSearch(event.target.value)}
-              placeholder="Unit number"
-              style={{ padding: "0.4rem" }}
-            />
+        <form className="ui-toolbar" onSubmit={applyUnitFilters}>
+          <div className="ui-field property-filters__search">
+            <label className="ui-field__label" htmlFor="unit-search">
+              Search
+            </label>
+            <div className="ui-search">
+              <Search size={16} aria-hidden="true" />
+              <Input
+                id="unit-search"
+                type="text"
+                value={draftUnitSearch}
+                onChange={(event) => setDraftUnitSearch(event.target.value)}
+                placeholder="Unit number"
+              />
+            </div>
           </div>
 
-          <div>
-            <label htmlFor="unit-status-filter">Status</label>
-            <br />
-            <select
+          <Field htmlFor="unit-status-filter" label="Status">
+            <Select
               id="unit-status-filter"
               value={draftUnitStatus}
               onChange={(event) =>
                 setDraftUnitStatus(event.target.value as "" | UnitStatus)
               }
-              style={{ padding: "0.4rem" }}
             >
               <option value="">Any status</option>
-              {UNIT_STATUSES.map((status) => (
-                <option key={status} value={status}>
-                  {status}
-                </option>
-              ))}
-            </select>
-          </div>
+            {UNIT_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {formatEnum(status)}
+              </option>
+            ))}
+            </Select>
+          </Field>
 
-          <div>
-            <label htmlFor="unit-type-filter">Type</label>
-            <br />
-            <select
+          <Field htmlFor="unit-type-filter" label="Type">
+            <Select
               id="unit-type-filter"
               value={draftUnitType}
               onChange={(event) =>
                 setDraftUnitType(event.target.value as "" | UnitType)
               }
-              style={{ padding: "0.4rem" }}
             >
               <option value="">Any type</option>
-              {UNIT_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </select>
-          </div>
+            {UNIT_TYPES.map((type) => (
+              <option key={type} value={type}>
+                {formatEnum(type)}
+              </option>
+            ))}
+            </Select>
+          </Field>
 
-          <button type="submit" style={{ padding: "0.45rem 1rem" }}>
-            Apply
-          </button>
-          <button
-            type="button"
-            onClick={resetUnitFilters}
-            style={{ padding: "0.45rem 1rem" }}
-          >
-            Reset
-          </button>
+          <div className="ui-toolbar__actions">
+            <Button type="submit">Apply</Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={resetUnitFilters}
+              icon={<RotateCcw size={15} aria-hidden="true" />}
+            >
+              Reset
+            </Button>
+          </div>
         </form>
 
-        {unitsError ? <p style={{ color: "crimson" }}>{unitsError}</p> : null}
-        {unitsLoading ? <p>Loading units...</p> : null}
-
-        {!unitsLoading && !unitsError && units.length === 0 ? (
-          <p style={{ color: "#666" }}>No units match these filters.</p>
-        ) : null}
-
-        {units.length > 0 ? (
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ textAlign: "left", borderBottom: "1px solid #ccc" }}>
-                <th style={{ padding: "0.5rem" }}>Unit</th>
-                <th style={{ padding: "0.5rem" }}>Type</th>
-                <th style={{ padding: "0.5rem" }}>Rent</th>
-                <th style={{ padding: "0.5rem" }}>Status</th>
-                <th style={{ padding: "0.5rem" }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {units.map((unit) => (
-                <tr key={unit.id} style={{ borderBottom: "1px solid #eee" }}>
-                  <td style={{ padding: "0.5rem" }}>
-                    <strong>{unit.unitNumber}</strong>
-                  </td>
-                  <td style={{ padding: "0.5rem" }}>{unit.unitType}</td>
-                  <td style={{ padding: "0.5rem" }}>
-                    {formatMoney(unit.monthlyRent, unit.currency)}
-                  </td>
-                  <td style={{ padding: "0.5rem" }}>
-                    <UnitStatusBadge status={unit.status} />
-                  </td>
-                  <td style={{ padding: "0.5rem" }}>
-                    <Can permission="unit:update">
-                      <select
-                        value={unit.status}
-                        disabled={updatingUnitId === unit.id}
-                        onChange={(event) =>
-                          handleUnitStatus(
-                            unit,
-                            event.target.value as UnitStatus,
-                          )
-                        }
-                        style={{ padding: "0.3rem", marginRight: "0.4rem" }}
-                      >
-                        {UNIT_STATUSES.map((status) => (
-                          <option key={status} value={status}>
-                            {status}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingUnit(unit);
-                          setShowCreateUnit(false);
-                          setUnitFormError("");
-                        }}
-                        style={{ padding: "0.3rem 0.7rem", marginRight: "0.4rem" }}
-                      >
-                        Edit
-                      </button>
-                    </Can>
-                    <Can permission="unit:delete">
-                      <button
-                        type="button"
-                        disabled={updatingUnitId === unit.id}
-                        onClick={() => handleArchiveUnit(unit)}
-                        style={{ padding: "0.3rem 0.7rem" }}
-                      >
-                        Archive
-                      </button>
-                    </Can>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : null}
-
-        {unitPagination && unitPagination.totalPages > 1 ? (
-          <div
-            style={{
-              display: "flex",
-              gap: "0.5rem",
-              alignItems: "center",
-              justifyContent: "center",
-              marginTop: "1rem",
-            }}
-          >
-            <button
-              type="button"
-              disabled={!unitPagination.hasPreviousPage}
-              onClick={() =>
-                setUnitFilters((current) => ({
-                  ...current,
-                  page: unitPagination.page - 1,
-                }))
-              }
-            >
-              Previous
-            </button>
-            <span>
-              Page {unitPagination.page} of {unitPagination.totalPages} (
-              {unitPagination.total} total)
-            </span>
-            <button
-              type="button"
-              disabled={!unitPagination.hasNextPage}
-              onClick={() =>
-                setUnitFilters((current) => ({
-                  ...current,
-                  page: unitPagination.page + 1,
-                }))
-              }
-            >
-              Next
-            </button>
+        {unitsError ? (
+          <div className="u-mb-4">
+            <Alert tone="danger" title="Could not load units">
+              {unitsError}
+            </Alert>
           </div>
         ) : null}
+
+        {unitsLoading ? (
+          <LoadingState label="Loading units..." />
+        ) : !unitsError && units.length === 0 ? (
+          <EmptyState
+            icon={Home}
+            title={hasUnitFilters ? "No matching units" : "No units yet"}
+            description={
+              hasUnitFilters
+                ? "Try clearing the search or changing the filters."
+                : "Add the first unit to start tracking rent and availability."
+            }
+            action={
+              hasUnitFilters ? (
+                <Button variant="soft" onClick={resetUnitFilters}>
+                  Clear filters
+                </Button>
+              ) : (
+                <Can permission="unit:create">
+                  <Button
+                    variant="soft"
+                    onClick={() => setShowCreateUnit(true)}
+                    icon={<Plus size={15} aria-hidden="true" />}
+                  >
+                    Add unit
+                  </Button>
+                </Can>
+              )
+            }
+          />
+        ) : units.length > 0 ? (
+          <div className="ui-table-wrapper">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th>Unit</th>
+                  <th>Type</th>
+                  <th>Rent</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {units.map((unit) => (
+                  <tr key={unit.id}>
+                    <td>
+                      <span className="ui-table__primary">
+                        {unit.unitNumber}
+                      </span>
+                      <span className="ui-table__secondary">
+                        {unit.floor === null ? "No floor" : `Floor ${unit.floor}`}{" "}
+                        · {unit.bedrooms} bed · {unit.bathrooms} bath
+                      </span>
+                    </td>
+                    <td>{formatEnum(unit.unitType)}</td>
+                    <td>
+                      <span className="unit-price">
+                        {formatMoney(unit.monthlyRent, unit.currency)}
+                      </span>
+                    </td>
+                    <td>
+                      <UnitStatusBadge status={unit.status} />
+                    </td>
+                    <td>
+                      <Can
+                        permission={["unit:update", "unit:delete"]}
+                        mode="any"
+                        fallback={<span className="text-muted">—</span>}
+                      >
+                        <div className="unit-table-actions">
+                          <Can permission="unit:update">
+                            <Select
+                              aria-label={`Change status for unit ${unit.unitNumber}`}
+                              value={unit.status}
+                              disabled={updatingUnitId === unit.id}
+                              onChange={(event) =>
+                                handleUnitStatus(
+                                  unit,
+                                  event.target.value as UnitStatus,
+                                )
+                              }
+                            >
+                              {UNIT_STATUSES.map((status) => (
+                                <option key={status} value={status}>
+                                  {formatEnum(status)}
+                                </option>
+                              ))}
+                            </Select>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setEditingUnit(unit);
+                                setShowCreateUnit(false);
+                                setUnitFormError("");
+                              }}
+                            >
+                              Edit
+                            </Button>
+                          </Can>
+                          <Can permission="unit:delete">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={updatingUnitId === unit.id}
+                              onClick={() => setUnitToArchive(unit)}
+                              icon={<Archive size={14} aria-hidden="true" />}
+                            >
+                              Archive
+                            </Button>
+                          </Can>
+                        </div>
+                      </Can>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+
+        {unitPagination ? (
+          <Pagination
+            pagination={unitPagination}
+            onPageChange={(page) =>
+              setUnitFilters((current) => ({ ...current, page }))
+            }
+            itemLabel="units"
+          />
+        ) : null}
       </section>
+
+      <ConfirmDialog
+        isOpen={showArchiveProperty}
+        title="Archive this property?"
+        description="Archiving is only allowed when no units are occupied or reserved. Archived properties become read-only."
+        confirmLabel="Archive property"
+        isConfirming={isUpdatingStatus}
+        onConfirm={handleArchiveProperty}
+        onCancel={() => setShowArchiveProperty(false)}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(unitToArchive)}
+        title={`Archive unit ${unitToArchive?.unitNumber ?? ""}?`}
+        description="The unit will be archived and removed from active unit management."
+        confirmLabel="Archive unit"
+        isConfirming={Boolean(
+          unitToArchive && updatingUnitId === unitToArchive.id,
+        )}
+        onConfirm={handleArchiveUnit}
+        onCancel={() => setUnitToArchive(null)}
+      />
     </div>
   );
 }

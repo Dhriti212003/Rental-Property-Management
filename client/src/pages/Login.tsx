@@ -1,6 +1,13 @@
+import { Mail } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { AuthLayout } from "../components/layout/AuthLayout";
+import { BrandMark } from "../components/layout/BrandMark";
+import { Alert } from "../components/ui/Alert";
+import { Button } from "../components/ui/Button";
+import { Field } from "../components/ui/Field";
+import { Input, PasswordInput } from "../components/ui/inputs";
 import { useAuth } from "../context/auth-context";
 import { getErrorMessage } from "../utils/getErrorMessage";
 import { getSafeRedirect } from "../utils/redirect";
@@ -33,48 +40,56 @@ function LoginPage() {
   };
 
   return (
-    <div style={{ maxWidth: 360, margin: "4rem auto", fontFamily: "system-ui" }}>
-      <h1>Log in</h1>
+    <AuthLayout>
+      <div className="auth-card__brand">
+        <BrandMark />
+      </div>
+      <div className="auth-card__header">
+        <p className="ui-page-header__eyebrow">Welcome back</p>
+        <h1 className="auth-card__title">Log in to your workspace</h1>
+        <p className="auth-card__description">
+          Pick up where you left off with your properties and team.
+        </p>
+      </div>
 
-      <form onSubmit={handleSubmit}>
-        <div style={{ marginBottom: "1rem" }}>
-          <label htmlFor="email">Email</label>
-          <input
+      <form className="auth-form" onSubmit={handleSubmit}>
+        <Field htmlFor="email" label="Email address" required>
+          <Input
             id="email"
             type="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             autoComplete="email"
+            placeholder="you@example.com"
             required
-            style={{ width: "100%", padding: "0.5rem" }}
           />
-        </div>
+        </Field>
 
-        <div style={{ marginBottom: "1rem" }}>
-          <label htmlFor="password">Password</label>
-          <input
+        <Field htmlFor="password" label="Password" required>
+          <PasswordInput
             id="password"
-            type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="current-password"
+            placeholder="Enter your password"
             required
-            style={{ width: "100%", padding: "0.5rem" }}
           />
-        </div>
+        </Field>
 
-        {error ? <p style={{ color: "crimson" }}>{error}</p> : null}
+        {error ? <Alert tone="danger">{error}</Alert> : null}
 
-        <button
+        <Button
           type="submit"
-          disabled={isSubmitting}
-          style={{ width: "100%", padding: "0.5rem" }}
+          size="lg"
+          block
+          isLoading={isSubmitting}
+          loadingLabel="Logging in..."
         >
-          {isSubmitting ? "Logging in..." : "Log in"}
-        </button>
+          Log in
+        </Button>
       </form>
 
-      <p>
+      <p className="auth-card__footer">
         Need an account?{" "}
         <Link
           to={
@@ -83,10 +98,18 @@ function LoginPage() {
               : "/register"
           }
         >
-          Register
+          Create one
         </Link>
       </p>
-    </div>
+
+      <div className="auth-invite-note">
+        <Mail size={16} aria-hidden="true" />
+        <span>
+          Joining a team? Open the invitation link from your email to accept it
+          automatically.
+        </span>
+      </div>
+    </AuthLayout>
   );
 }
 

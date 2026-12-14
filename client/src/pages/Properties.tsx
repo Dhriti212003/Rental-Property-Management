@@ -1,3 +1,11 @@
+import {
+  ArrowRight,
+  Building2,
+  MapPin,
+  Plus,
+  RotateCcw,
+  Search,
+} from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 
@@ -6,7 +14,17 @@ import {
   ListingStatusBadge,
   PropertyStatusBadge,
 } from "../components/properties/PropertyStatusBadge";
+import { Alert } from "../components/ui/Alert";
+import { Button } from "../components/ui/Button";
+import { getButtonClassName } from "../components/ui/buttonStyles";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Field } from "../components/ui/Field";
+import { Input, Select } from "../components/ui/inputs";
+import { LoadingState } from "../components/ui/LoadingState";
+import { PageHeader } from "../components/ui/PageHeader";
+import { Pagination } from "../components/ui/Pagination";
 import { listPropertiesRequest } from "../services/properties";
+import { formatEnum } from "../utils/format";
 import { getErrorMessage } from "../utils/getErrorMessage";
 import type { PaginationMeta } from "../types/pagination";
 import type {
@@ -40,8 +58,6 @@ const PROPERTY_TYPES: PropertyType[] = [
   "PG",
   "OTHER",
 ];
-
-const fieldStyle = { padding: "0.4rem" };
 
 const DEFAULT_FILTERS: ListPropertyParams = {
   page: 1,
@@ -152,97 +168,92 @@ function PropertiesPage() {
     setFilters((current) => ({ ...current, page }));
   };
 
+  const hasActiveFilters = Boolean(
+    filters.search ||
+      filters.status ||
+      filters.propertyType ||
+      filters.listingStatus ||
+      filters.sort !== "createdAt" ||
+      filters.order !== "desc",
+  );
+
   return (
-    <div style={{ maxWidth: 960, margin: "3rem auto", fontFamily: "system-ui" }}>
-      <div style={{ display: "flex", justifyContent: "space-between" }}>
-        <div>
-          <Link to={`/workspaces/${workspaceId}`}>← Back to workspace</Link>
-          <h1 style={{ marginBottom: 0 }}>Properties</h1>
-        </div>
-        <Can permission="property:create">
-          <Link
-            to={`/workspaces/${workspaceId}/properties/new`}
-            style={{
-              alignSelf: "center",
-              padding: "0.5rem 1rem",
-              border: "1px solid #333",
-              borderRadius: 6,
-              textDecoration: "none",
-              color: "#111",
-            }}
-          >
-            Add property
-          </Link>
-        </Can>
-      </div>
+    <div>
+      <PageHeader
+        eyebrow="Inventory"
+        title="Properties"
+        description="Browse every property in this workspace, filter the portfolio, and open a property to manage its units."
+        breadcrumbs={[
+          { label: "Workspaces", to: "/workspaces" },
+          { label: "Workspace", to: `/workspaces/${workspaceId}` },
+          { label: "Properties" },
+        ]}
+        actions={
+          <Can permission="property:create">
+            <Link
+              to={`/workspaces/${workspaceId}/properties/new`}
+              className={getButtonClassName()}
+            >
+              <Plus size={16} aria-hidden="true" />
+              Add property
+            </Link>
+          </Can>
+        }
+      />
 
-      <form
-        onSubmit={applyFilters}
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "0.5rem",
-          alignItems: "flex-end",
-          margin: "1.5rem 0",
-        }}
-      >
-        <div>
-          <label htmlFor="property-search">Search</label>
-          <br />
-          <input
-            id="property-search"
-            type="text"
-            value={draftSearch}
-            onChange={(event) => setDraftSearch(event.target.value)}
-            placeholder="Name, street, or city"
-            style={fieldStyle}
-          />
+      <form className="ui-toolbar property-filters" onSubmit={applyFilters}>
+        <div className="ui-field property-filters__search">
+          <label className="ui-field__label" htmlFor="property-search">
+            Search
+          </label>
+          <div className="ui-search">
+            <Search size={16} aria-hidden="true" />
+            <Input
+              id="property-search"
+              type="text"
+              value={draftSearch}
+              onChange={(event) => setDraftSearch(event.target.value)}
+              placeholder="Name, street, or city"
+            />
+          </div>
         </div>
 
-        <div>
-          <label htmlFor="property-status-filter">Status</label>
-          <br />
-          <select
+        <Field htmlFor="property-status-filter" label="Status">
+          <Select
             id="property-status-filter"
             value={draftStatus}
             onChange={(event) =>
               setDraftStatus(event.target.value as "" | PropertyStatus)
             }
-            style={fieldStyle}
           >
             <option value="">Live (non-archived)</option>
             {PROPERTY_STATUSES.map((status) => (
               <option key={status} value={status}>
-                {status}
+                {formatEnum(status)}
               </option>
             ))}
-          </select>
-        </div>
+          </Select>
+        </Field>
 
-        <div>
-          <label htmlFor="property-type-filter">Type</label>
-          <br />
-          <select
+        <Field htmlFor="property-type-filter" label="Type">
+          <Select
             id="property-type-filter"
             value={draftType}
             onChange={(event) =>
               setDraftType(event.target.value as "" | PropertyType)
             }
-            style={fieldStyle}
           >
             <option value="">Any type</option>
             {PROPERTY_TYPES.map((type) => (
               <option key={type} value={type}>
-                {type}
+                {formatEnum(type)}
               </option>
             ))}
-          </select>
-        </div>
+          </Select>
+        </Field>
 
-        <div>
-          <label htmlFor="property-listing-filter">Listing</label>
-          <br />
-          <select
+        <Field htmlFor="property-listing-filter" label="Listing">
+          <Select
             id="property-listing-filter"
             value={draftListing}
             onChange={(event) =>
@@ -250,21 +261,18 @@ function PropertiesPage() {
                 event.target.value as "" | PropertyListingStatus,
               )
             }
-            style={fieldStyle}
           >
             <option value="">Any listing status</option>
             {PROPERTY_LISTING_STATUSES.map((status) => (
               <option key={status} value={status}>
-                {status}
+                {formatEnum(status)}
               </option>
             ))}
-          </select>
-        </div>
+          </Select>
+        </Field>
 
-        <div>
-          <label htmlFor="property-sort">Sort</label>
-          <br />
-          <select
+        <Field htmlFor="property-sort" label="Sort by">
+          <Select
             id="property-sort"
             value={draftSort}
             onChange={(event) =>
@@ -272,118 +280,123 @@ function PropertiesPage() {
                 event.target.value as NonNullable<ListPropertyParams["sort"]>,
               )
             }
-            style={fieldStyle}
           >
             <option value="createdAt">Created</option>
             <option value="updatedAt">Updated</option>
             <option value="name">Name</option>
-          </select>
-        </div>
+          </Select>
+        </Field>
 
-        <div>
-          <label htmlFor="property-order">Order</label>
-          <br />
-          <select
+        <Field htmlFor="property-order" label="Order">
+          <Select
             id="property-order"
             value={draftOrder}
             onChange={(event) =>
               setDraftOrder(event.target.value as "asc" | "desc")
             }
-            style={fieldStyle}
           >
             <option value="desc">Descending</option>
             <option value="asc">Ascending</option>
-          </select>
-        </div>
+          </Select>
+        </Field>
 
-        <button type="submit" style={{ padding: "0.45rem 1rem" }}>
-          Apply
-        </button>
-        <button
-          type="button"
-          onClick={resetFilters}
-          style={{ padding: "0.45rem 1rem" }}
-        >
-          Reset
-        </button>
+        <div className="ui-toolbar__actions">
+          <Button type="submit">Apply filters</Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={resetFilters}
+            icon={<RotateCcw size={15} aria-hidden="true" />}
+          >
+            Reset
+          </Button>
+        </div>
       </form>
 
-      {error ? <p style={{ color: "crimson" }}>{error}</p> : null}
-      {isLoading ? <p>Loading properties...</p> : null}
-
-      {!isLoading && !error && properties.length === 0 ? (
-        <p style={{ color: "#666" }}>No properties match these filters.</p>
+      {error ? (
+        <div className="u-mb-4">
+          <Alert tone="danger" title="Could not load properties">
+            {error}
+          </Alert>
+        </div>
       ) : null}
 
-      <ul style={{ listStyle: "none", padding: 0 }}>
-        {properties.map((property) => (
-          <li
-            key={property.id}
-            style={{
-              border: "1px solid #ddd",
-              borderRadius: 8,
-              padding: "0.75rem 1rem",
-              marginBottom: "0.75rem",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                gap: "1rem",
-              }}
-            >
-              <div>
-                <Link to={`/workspaces/${workspaceId}/properties/${property.id}`}>
-                  <strong>{property.name}</strong>
+      {isLoading ? (
+        <LoadingState label="Loading properties..." />
+      ) : !error && properties.length === 0 ? (
+        <EmptyState
+          icon={Building2}
+          title={hasActiveFilters ? "No matching properties" : "No properties yet"}
+          description={
+            hasActiveFilters
+              ? "Try widening your filters or clearing the search."
+              : "Add your first property to start tracking units, rent, and occupancy."
+          }
+          action={
+            hasActiveFilters ? (
+              <Button variant="soft" onClick={resetFilters}>
+                Clear filters
+              </Button>
+            ) : (
+              <Can permission="property:create">
+                <Link
+                  to={`/workspaces/${workspaceId}/properties/new`}
+                  className={getButtonClassName({ variant: "soft" })}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  Add property
                 </Link>
-                <div style={{ color: "#555", fontSize: 14 }}>
-                  {property.propertyType ?? "OTHER"} ·{" "}
-                  {formatAddress(property.address)}
+              </Can>
+            )
+          }
+        />
+      ) : (
+        <div className="property-grid">
+          {properties.map((property) => (
+            <article className="property-card" key={property.id}>
+              <Link
+                to={`/workspaces/${workspaceId}/properties/${property.id}`}
+                className="property-card__link"
+              >
+                <div className="property-card__top">
+                  <span className="property-card__icon">
+                    <Building2 size={20} aria-hidden="true" />
+                  </span>
+                  <div className="property-card__badges">
+                    <PropertyStatusBadge status={property.status} />
+                    <ListingStatusBadge status={property.listingStatus} />
+                  </div>
                 </div>
-              </div>
-              <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                <PropertyStatusBadge status={property.status} />
-                <br />
-                <ListingStatusBadge status={property.listingStatus} />
-                <div style={{ color: "#555", fontSize: 13 }}>
-                  {property.unitCount ?? 0} unit
-                  {(property.unitCount ?? 0) === 1 ? "" : "s"}
+                <h2 className="property-card__name">{property.name}</h2>
+                <p className="property-card__address">
+                  <MapPin size={14} aria-hidden="true" />
+                  <span>{formatAddress(property.address)}</span>
+                </p>
+                <div className="property-card__footer">
+                  <span>
+                    {property.unitCount ?? 0} unit
+                    {(property.unitCount ?? 0) === 1 ? "" : "s"} ·{" "}
+                    {property.propertyType
+                      ? property.propertyType.toLowerCase()
+                      : "other"}
+                  </span>
+                  <span className="property-card__view">
+                    View
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </span>
                 </div>
-              </div>
-            </div>
-          </li>
-        ))}
-      </ul>
-
-      {pagination && pagination.totalPages > 1 ? (
-        <div
-          style={{
-            display: "flex",
-            gap: "0.5rem",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <button
-            type="button"
-            disabled={!pagination.hasPreviousPage}
-            onClick={() => goToPage(pagination.page - 1)}
-          >
-            Previous
-          </button>
-          <span>
-            Page {pagination.page} of {pagination.totalPages} ({pagination.total}{" "}
-            total)
-          </span>
-          <button
-            type="button"
-            disabled={!pagination.hasNextPage}
-            onClick={() => goToPage(pagination.page + 1)}
-          >
-            Next
-          </button>
+              </Link>
+            </article>
+          ))}
         </div>
+      )}
+
+      {pagination ? (
+        <Pagination
+          pagination={pagination}
+          onPageChange={goToPage}
+          itemLabel="properties"
+        />
       ) : null}
     </div>
   );

@@ -386,6 +386,21 @@ back to it silently fails. `req.validatedQuery` keeps Zod-first validation while
 the sanitized values explicit. Bounded limits prevent unbounded responses, and escaping
 user search text prevents malformed/hostile regexes.
 
+## Decision 035: CSS Tokens and React Primitives for the Frontend Design System
+
+Decision:
+Build the frontend design system from centralized CSS tokens/classes plus reusable
+React primitives, with self-hosted Manrope and Lucide icons. Use a light/dark theme
+stored under `rms-theme`, and keep backend/API/auth behavior unchanged.
+
+Reason:
+A token layer gives the existing app a consistent premium visual system without
+introducing a UI framework or CSS-in-JS runtime. Reusable primitives make accessibility
+and responsive behavior consistent across modules, while semantic tokens make dark mode
+and future pages cheap to add. Self-hosted fonts and local icons avoid runtime CDN
+dependencies; permission checks remain UX-only and server authorization stays
+authoritative.
+
 ## Known Limitations / Deferred
 
 - Email delivery is inline (no queue/retry); a failed send must be resent manually

@@ -444,43 +444,54 @@ and `STAFF`/`VIEWER` are read-only for units.
 
 ## Frontend Structure
 
+The frontend is a React + TypeScript SPA with a shared design-system layer. See
+`docs/frontend-design-system.md` for tokens, component usage, and page conventions.
+
 - `services/api.ts` - Axios instance with `withCredentials: true`.
 - `services/auth.ts`, `services/workspaces.ts` - typed API calls (including invitation
   create/list/resend).
 - `services/properties.ts`, `services/units.ts` - typed Module 4 API calls.
 - `services/permissions.ts` - `GET /permissions/me` for the active workspace.
-- `types/property.ts`, `types/unit.ts`, `types/pagination.ts` - shared frontend
-  contracts matching the serializers and pagination meta.
+- `types/*` - shared frontend contracts matching backend serializers and pagination.
+- `styles/tokens.css` - midnight navy/emerald palette, typography, spacing, radii,
+  shadows, z-index, and light/dark semantic tokens.
+- `styles/base.css`, `components.css`, `layout.css`, `pages.css` - global reset and
+  centralized styling. Active pages avoid ad-hoc inline styles.
+- `theme/ThemeProvider.tsx` - light/dark theme state, `localStorage` persistence under
+  `rms-theme`, and system-theme follow until the user makes an explicit choice.
 - `context/AuthProvider.tsx` - auth state + session restoration.
 - `context/WorkspaceProvider.tsx` - workspace list, active workspace, creation.
 - `context/PermissionProvider.tsx` - effective permissions/membership for the active
   workspace, refreshed on login, workspace switch, reload, and manual refresh.
-- `components/Can.tsx` - permission-aware rendering (hide/disable actions).
-- `components/properties/PropertyForm.tsx`, `components/properties/PropertyStatusBadge.tsx`
-  - property create/edit form and status badges/actions.
-- `components/units/UnitForm.tsx`, `components/units/UnitStatusBadge.tsx` - inline unit
-  create/edit form and status controls.
+- `components/ui/*` - reusable Button, Field, inputs, Card, Alert, Badge, PageHeader,
+  Spinner/LoadingState, EmptyState, Avatar, Modal, ConfirmDialog, Pagination, and
+  toast primitives.
+- `components/layout/*` - `AppLayout`, `Sidebar`, `Topbar`, `WorkspaceSwitcher`,
+  `UserMenu`, `BrandMark`, `AuthLayout`, and `FullPageLoader`.
+- `components/Can.tsx` - permission-aware rendering (hide/disable actions). This is UX
+  only; the backend still authorizes every request.
+- `components/properties/*`, `components/units/*` - Module 4 forms and status badges.
 - `components/guards.tsx` - `RequireWorkspaceMembership` (active membership) and
-  `RequirePermission` route guards.
-- `pages/Workspaces.tsx` - list, create, accept invitation, logout.
-- `pages/WorkspaceDashboard.tsx` - workspace details, members, pending invitations
-  list with resend, invite form with loading/error/failure-warning states; member
-  actions and the invite panel are gated with `<Can permission="workspace:manage_members">`;
-  links to the workspace property list.
+  `RequirePermission` route guards, with `/unauthorized` redirects.
+- `AppErrorBoundary` - top-level React error state.
+- `pages/Login.tsx`, `pages/Register.tsx`, `pages/AcceptInvitation.tsx` - auth and
+  invitation UX. Accept-invitation prompts login/register while preserving the token.
+- `pages/Workspaces.tsx` - portfolio list and workspace creation. Logout lives in the
+  shared topbar user menu.
+- `pages/WorkspaceDashboard.tsx` - tabbed Overview/Members/Invitations experience with
+  permission-gated member actions and invite management.
 - `pages/Properties.tsx` - paginated/searchable/filterable property management list.
 - `pages/CreateProperty.tsx`, `pages/EditProperty.tsx` - create/edit property pages
   with permission-gated access.
 - `pages/PropertyDetails.tsx` - property profile, unit summary, unit list/filter/
   pagination, inline unit create/edit, and status/archive controls. All mutating
   controls are gated with `<Can>`; the backend still authorizes every call.
-- `App.tsx` routes are nested under `ProtectedRoute` → `RequireWorkspaceMembership` →
-  `RequirePermission`, so an unauthorized page cannot render even if linked directly.
-- `pages/AcceptInvitation.tsx` - public `/accept-invitation?token=...` page: reads the
-  token from the URL, prompts login/register when unauthenticated (preserving the
-  token), and auto-accepts once authenticated.
+- `pages/Unauthorized.tsx`, `pages/NotFound.tsx` - standalone error states.
+- `App.tsx` - protected routes nested under `AppLayout`; `/unauthorized` and catch-all
+  not-found routes are available. Workspace pages combine `ProtectedRoute` →
+  `RequireWorkspaceMembership` → `RequirePermission`, so an unauthorized page cannot
+  render even if linked directly.
 - `utils/redirect.ts` - returns an internal-only redirect target after login/register.
-- `App.tsx` - routing with protected / public-only guards, the workspace-membership
-  guard, and the public accept route.
 
 Authentication state answers "who am I"; workspace state answers "which tenancy
 am I currently viewing". They are separate contexts because a user can switch

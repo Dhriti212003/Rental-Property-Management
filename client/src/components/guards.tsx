@@ -4,10 +4,7 @@ import { Navigate, useParams } from "react-router-dom";
 import { usePermissions } from "../context/permission-context";
 import { useWorkspaces } from "../context/workspace-context";
 import type { Permission } from "../types/authorization";
-
-const Loading = () => (
-  <p style={{ padding: "2rem", fontFamily: "system-ui" }}>Loading...</p>
-);
+import { FullPageLoader } from "./layout/FullPageLoader";
 
 // Ensures the workspace in the URL belongs to the current user (ACTIVE
 // membership) before rendering. If the workspace is not in the user's list, the
@@ -48,11 +45,11 @@ export const RequireWorkspaceMembership = ({
     isKnownWorkspace;
 
   if (isWorkspaceLoading || isSyncing || isPermissionLoading) {
-    return <Loading />;
+    return <FullPageLoader label="Loading workspace..." />;
   }
 
   if (!workspaceId || !isKnownWorkspace || !membership) {
-    return <Navigate to="/workspaces" replace />;
+    return <Navigate to="/unauthorized" replace />;
   }
 
   return <>{children}</>;
@@ -62,7 +59,7 @@ export const RequireWorkspaceMembership = ({
 export const RequirePermission = ({
   permission,
   mode = "all",
-  redirectTo = "/workspaces",
+  redirectTo = "/unauthorized",
   children,
 }: {
   permission: Permission | Permission[];
@@ -73,7 +70,7 @@ export const RequirePermission = ({
   const { isLoading, hasAll, hasAny } = usePermissions();
 
   if (isLoading) {
-    return <Loading />;
+    return <FullPageLoader label="Checking permissions..." />;
   }
 
   const required = Array.isArray(permission) ? permission : [permission];

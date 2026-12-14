@@ -1,7 +1,10 @@
+import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { PropertyForm } from "../components/properties/PropertyForm";
+import { getButtonClassName } from "../components/ui/buttonStyles";
+import { PageHeader } from "../components/ui/PageHeader";
 import { createPropertyRequest } from "../services/properties";
 import { getErrorMessage } from "../utils/getErrorMessage";
 import type {
@@ -45,14 +48,30 @@ function CreatePropertyPage() {
   };
 
   return (
-    <div style={{ maxWidth: 720, margin: "3rem auto", fontFamily: "system-ui" }}>
-      <Link to={`/workspaces/${workspaceId}/properties`}>
-        ← Back to properties
-      </Link>
-      <h1>Add property</h1>
-      <p style={{ color: "#555" }}>
-        New properties start as unlisted. Publishing is a separate action.
-      </p>
+    <div className="entity-form-page">
+      <PageHeader
+        eyebrow="New property"
+        title="Add a property"
+        description="Create the property record first. New properties start as unlisted, and publishing is a separate action."
+        breadcrumbs={[
+          { label: "Workspaces", to: "/workspaces" },
+          { label: "Workspace", to: `/workspaces/${workspaceId}` },
+          {
+            label: "Properties",
+            to: `/workspaces/${workspaceId}/properties`,
+          },
+          { label: "Add property" },
+        ]}
+        actions={
+          <Link
+            to={`/workspaces/${workspaceId}/properties`}
+            className={getButtonClassName({ variant: "outline" })}
+          >
+            <ArrowLeft size={15} aria-hidden="true" />
+            Back to properties
+          </Link>
+        }
+      />
 
       <PropertyForm
         mode="create"

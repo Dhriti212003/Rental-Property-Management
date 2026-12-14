@@ -1,21 +1,40 @@
-import { useState, type FormEvent } from "react";
+import {
+  ArrowRight,
+  Building2,
+  LayoutGrid,
+  Mail,
+  ShieldCheck,
+} from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useAuth } from "../context/auth-context";
 import { useWorkspaces } from "../context/workspace-context";
-import { acceptInvitationRequest } from "../services/workspaces";
+import { Alert } from "../components/ui/Alert";
+import { Badge } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
+import {
+  Card,
+  CardBody,
+  CardHeader,
+} from "../components/ui/Card";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Field } from "../components/ui/Field";
+import { Input, Select } from "../components/ui/inputs";
+import { LoadingState } from "../components/ui/LoadingState";
+import { PageHeader } from "../components/ui/PageHeader";
 import { getErrorMessage } from "../utils/getErrorMessage";
+import { formatRole, formatWorkspaceType } from "../utils/format";
 import type { WorkspaceType } from "../types/workspace";
 
 function WorkspacesPage() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const {
     workspaces,
     isLoading,
     error,
     createWorkspace,
     selectWorkspace,
-    refreshWorkspaces,
   } = useWorkspaces();
   const navigate = useNavigate();
 
@@ -24,12 +43,19 @@ function WorkspacesPage() {
   const [formError, setFormError] = useState("");
   const [isCreating, setIsCreating] = useState(false);
 
-  const [token, setToken] = useState("");
-  const [inviteError, setInviteError] = useState("");
-  const [inviteMessage, setInviteMessage] = useState("");
-  const [isAccepting, setIsAccepting] = useState(false);
+  useEffect(() => {
+    if (window.location.hash !== "#create-workspace") {
+      return;
+    }
 
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
+    const frame = window.requestAnimationFrame(() => {
+      document
+        .getElementById("create-workspace")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -52,177 +78,173 @@ function WorkspacesPage() {
     navigate(`/workspaces/${workspaceId}`);
   };
 
-  const handleAccept = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setInviteError("");
-    setInviteMessage("");
-    setIsAccepting(true);
-
-    try {
-      const data = await acceptInvitationRequest({ token });
-      setInviteMessage(data.message);
-      setToken("");
-      await refreshWorkspaces();
-    } catch (acceptError) {
-      setInviteError(getErrorMessage(acceptError));
-    } finally {
-      setIsAccepting(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    setIsLoggingOut(true);
-
-    try {
-      await logout();
-      navigate("/login", { replace: true });
-    } finally {
-      setIsLoggingOut(false);
-    }
+  const focusCreateForm = () => {
+    document
+      .getElementById("create-workspace")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   return (
-    <div style={{ maxWidth: 720, margin: "3rem auto", fontFamily: "system-ui" }}>
-      <header
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-        }}
-      >
+    <div>
+      <PageHeader
+        eyebrow="Portfolio"
+        title="Your workspaces"
+        description="Choose a workspace to manage its properties, team, and access. Each workspace keeps its data and permissions separate."
+        actions={
+          <Button
+            onClick={focusCreateForm}
+            icon={<LayoutGrid size={16} aria-hidden="true" />}
+          >
+            New workspace
+          </Button>
+        }
+      />
+
+      <div className="workspace-layout">
         <div>
-          <h1 style={{ marginBottom: 0 }}>Your Workspaces</h1>
-          <p style={{ marginTop: 4, color: "#555" }}>{user?.email}</p>
+          <div className="workspace-section__header">
+            <div>
+              <h2 className="workspace-section__title">All workspaces</h2>
+              <p className="workspace-section__description">
+                {user ? `Signed in as ${user.email}` : "Your portfolio"}
+              </p>
+            </div>
+            {workspaces.length > 0 ? (
+              <Badge tone="neutral">
+                {workspaces.length} total
+              </Badge>
+            ) : null}
+          </div>
+
+          {error ? (
+            <div className="u-mb-4">
+              <Alert tone="danger" title="Could not load workspaces">
+                {error}
+              </Alert>
+            </div>
+          ) : null}
+
+          {isLoading ? (
+            <LoadingState label="Loading workspaces..." />
+          ) : workspaces.length === 0 ? (
+            <EmptyState
+              icon={Building2}
+              title="No workspaces yet"
+              description="Create your first workspace to organize properties, units, and the people who manage them."
+              action={
+                <Button onClick={focusCreateForm} variant="soft">
+                  Create a workspace
+                </Button>
+              }
+            />
+          ) : (
+            <div className="workspace-grid">
+              {workspaces.map((workspace) => (
+                <article className="workspace-card" key={workspace.id}>
+                  <div className="workspace-card__top">
+                    <span className="workspace-card__icon">
+                      <Building2 size={20} aria-hidden="true" />
+                    </span>
+                    <Badge tone="brand">{formatRole(workspace.role)}</Badge>
+                  </div>
+                  <h2 className="workspace-card__name">{workspace.name}</h2>
+                  <p className="workspace-card__meta">
+                    {formatWorkspaceType(workspace.type)} workspace
+                  </p>
+                  <div className="workspace-card__footer">
+                    <span className="workspace-card__label">
+                      {formatRole(workspace.role)} access
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openWorkspace(workspace.id)}
+                    >
+                      Open
+                      <ArrowRight size={15} aria-hidden="true" />
+                    </Button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={handleLogout}
-          disabled={isLoggingOut}
-          style={{ padding: "0.5rem 1rem" }}
-        >
-          {isLoggingOut ? "Logging out..." : "Log out"}
-        </button>
-      </header>
 
-      <section style={{ marginTop: "2rem" }}>
-        <h2>Your workspaces</h2>
+        <aside className="workspace-aside" id="create-workspace">
+          <Card elevated>
+            <CardHeader
+              title="Create a workspace"
+              description="Start an individual or company portfolio. You will be the owner."
+            />
+            <CardBody>
+              <form className="ui-stack" onSubmit={handleCreate}>
+                <Field htmlFor="workspace-name" label="Workspace name" required>
+                  <Input
+                    id="workspace-name"
+                    type="text"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    placeholder="e.g. Northside Rentals"
+                    minLength={2}
+                    maxLength={80}
+                    required
+                  />
+                </Field>
 
-        {isLoading ? <p>Loading workspaces...</p> : null}
-        {error ? <p style={{ color: "crimson" }}>{error}</p> : null}
+                <Field
+                  htmlFor="workspace-type"
+                  label="Workspace type"
+                  hint="Company workspaces are ideal for shared teams."
+                >
+                  <Select
+                    id="workspace-type"
+                    value={type}
+                    onChange={(event) =>
+                      setType(event.target.value as WorkspaceType)
+                    }
+                  >
+                    <option value="INDIVIDUAL">Individual</option>
+                    <option value="COMPANY">Company</option>
+                  </Select>
+                </Field>
 
-        {!isLoading && !error && workspaces.length === 0 ? (
-          <p>You do not belong to any workspace yet. Create one below.</p>
-        ) : null}
+                {formError ? <Alert tone="danger">{formError}</Alert> : null}
 
-        <ul style={{ listStyle: "none", padding: 0 }}>
-          {workspaces.map((workspace) => (
-            <li
-              key={workspace.id}
-              style={{
-                border: "1px solid #ddd",
-                borderRadius: 8,
-                padding: "0.75rem 1rem",
-                marginBottom: "0.75rem",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <div>
-                <strong>{workspace.name}</strong>
-                <div style={{ color: "#666", fontSize: 14 }}>
-                  {workspace.type} · {workspace.role}
+                <Button
+                  type="submit"
+                  block
+                  isLoading={isCreating}
+                  loadingLabel="Creating..."
+                  icon={<Building2 size={16} aria-hidden="true" />}
+                >
+                  Create workspace
+                </Button>
+              </form>
+            </CardBody>
+          </Card>
+
+          <Card soft>
+            <CardBody tight>
+              <div className="ui-stack ui-stack--sm">
+                <div className="workspace-link-row">
+                  <ShieldCheck size={16} aria-hidden="true" />
+                  <span>
+                    Roles and permissions are enforced by the server, not just
+                    the interface.
+                  </span>
+                </div>
+                <div className="workspace-link-row">
+                  <Mail size={16} aria-hidden="true" />
+                  <span>
+                    Have an invitation? Open the link from your email to join
+                    automatically.
+                  </span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => openWorkspace(workspace.id)}
-                style={{ padding: "0.4rem 0.9rem" }}
-              >
-                Open
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section style={{ marginTop: "2rem" }}>
-        <h2>Create a workspace</h2>
-
-        <form onSubmit={handleCreate}>
-          <div style={{ marginBottom: "1rem" }}>
-            <label htmlFor="workspace-name">Workspace name</label>
-            <input
-              id="workspace-name"
-              type="text"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              minLength={2}
-              maxLength={80}
-              required
-              style={{ width: "100%", padding: "0.5rem" }}
-            />
-          </div>
-
-          <div style={{ marginBottom: "1rem" }}>
-            <label htmlFor="workspace-type">Type</label>
-            <select
-              id="workspace-type"
-              value={type}
-              onChange={(event) =>
-                setType(event.target.value as WorkspaceType)
-              }
-              style={{ width: "100%", padding: "0.5rem" }}
-            >
-              <option value="INDIVIDUAL">Individual</option>
-              <option value="COMPANY">Company</option>
-            </select>
-          </div>
-
-          {formError ? <p style={{ color: "crimson" }}>{formError}</p> : null}
-
-          <button
-            type="submit"
-            disabled={isCreating}
-            style={{ padding: "0.5rem 1rem" }}
-          >
-            {isCreating ? "Creating..." : "Create workspace"}
-          </button>
-        </form>
-      </section>
-
-      <section style={{ marginTop: "2rem" }}>
-        <h2>Accept an invitation</h2>
-
-        <form onSubmit={handleAccept}>
-          <div style={{ marginBottom: "1rem" }}>
-            <label htmlFor="invitation-token">Invitation token</label>
-            <input
-              id="invitation-token"
-              type="text"
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
-              required
-              style={{ width: "100%", padding: "0.5rem" }}
-            />
-          </div>
-
-          {inviteError ? (
-            <p style={{ color: "crimson" }}>{inviteError}</p>
-          ) : null}
-          {inviteMessage ? (
-            <p style={{ color: "green" }}>{inviteMessage}</p>
-          ) : null}
-
-          <button
-            type="submit"
-            disabled={isAccepting}
-            style={{ padding: "0.5rem 1rem" }}
-          >
-            {isAccepting ? "Accepting..." : "Accept invitation"}
-          </button>
-        </form>
-      </section>
+            </CardBody>
+          </Card>
+        </aside>
+      </div>
     </div>
   );
 }

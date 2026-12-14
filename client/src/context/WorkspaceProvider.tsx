@@ -18,7 +18,7 @@ export const WorkspaceProvider = ({ children }: { children: ReactNode }) => {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(
     null,
   );
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
 
   const refreshWorkspaces = useCallback(async () => {
