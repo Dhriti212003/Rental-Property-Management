@@ -251,3 +251,172 @@ Accepts an invitation for the currently authenticated user.
 The frontend accept page is the React route `GET /accept-invitation?token=...` (not
 under `/api`). It preserves the token through login/register and auto-accepts once
 authenticated. Email matching is enforced by the backend, not the page.
+
+## Authorization (Module 3)
+
+Module 3 replaces scattered role checks with centralized permissions. Every
+workspace-scoped endpoint resolves the caller's **stored membership role** and
+checks **permissions on the server**; the request body can never supply a role,
+permission, `userId`, or `workspaceId` that grants access.
+
+Roles (stored value → business concept):
+
+| Stored | Concept | Resource scope |
+|---|---|---|
+| `OWNER` | Workspace owner | Entire workspace |
+| `ADMIN` | Administrator | Entire workspace |
+| `MANAGER` | `PROPERTY_MANAGER` | Assigned properties only |
+| `STAFF` | Staff | Assigned properties only |
+| `VIEWER` | `PROPERTY_OWNER_VIEWER` | Assigned properties only (read-only) |
+
+Workspace authorization middleware order:
+
+```
+authenticate → resolveWorkspace → requireWorkspaceMembership → requirePermission → verifyResourceAccess → controller
+```
+
+### Workspace selection
+
+Workspace-scoped routes accept the workspace id in the URL
+(`/workspaces/:workspaceId/...`). Authorization endpoints without a path id accept
+`?workspaceId=` or the `X-Workspace-Id` header. The id is always re-verified against
+an ACTIVE membership; non-members receive `404` to avoid enumeration.
+
+### GET /permissions/me
+
+Returns the caller's effective role and permission list for the selected workspace.
+Permissions are computed entirely server-side.
+
+- Auth: required + ACTIVE membership
+- Workspace: `?workspaceId=...` or `X-Workspace-Id`
+- Response `200`:
+
+```json
+{
+  "success": true,
+  "workspace": { "id": "...", "name": "Workspace A - Management Co", "type": "COMPANY" },
+  "membership": {
+    "status": "ACTIVE",
+    "role": "MANAGER",
+    "roleLabel": "PROPERTY_MANAGER",
+    "scope": "ASSIGNED_PROPERTIES",
+    "isAssignmentScoped": true
+  },
+  "permissions": ["property:read", "property:update", "unit:read", "..."],
+  "assignedPropertyIds": ["<property id>", "<property id>"]
+}
+```
+
+- `assignedPropertyIds` is `null` for workspace-scoped roles and an array for
+  assignment-scoped roles.
+- Errors: `400` missing/invalid workspace id, `401`, `403` suspended membership,
+  `404` not a member or workspace not found.
+
+### Properties (read-only scaffold; full CRUD is Module 4)
+
+#### GET /workspaces/:workspaceId/properties
+
+Lists properties visible to the caller. Workspace-scoped roles see all; assigned
+roles see only active assignments.
+
+- Auth: required + ACTIVE membership + `property:read`
+- Response `200 { success, properties[] }`
+- Errors: `401`, `403`, `404`.
+
+#### GET /workspaces/:workspaceId/properties/:propertyId
+
+Returns one property after verifying authentication, membership, `property:read`,
+workspace ownership of the property, and (for assigned roles) an ACTIVE assignment.
+
+- Response `200`:
+
+```json
+{
+  "success": true,
+  "property": { "id": "...", "workspaceId": "...", "name": "A - Maple Building", "ownerUserId": "...", "status": "ACTIVE", "createdAt": "...", "updatedAt": "..." },
+  "access": { "scope": "ASSIGNED_PROPERTY" }
+}
+```
+
+- `access.scope` is `WORKSPACE` for OWNER/ADMIN or `ASSIGNED_PROPERTY` for assigned
+  roles.
+- Errors: `400` invalid ids, `401`, `403`, `404` — cross-workspace ids and unassigned
+  properties both return `404` so existence is never leaked.
+
+### Property assignments
+
+Only assignment-scoped members (`MANAGER`/`STAFF`/`VIEWER`) are assignable; OWNER/ADMIN
+already have workspace-wide access. All endpoints require `property:manage_assignments`
+and verify the property belongs to the workspace.
+
+#### POST /workspaces/:workspaceId/properties/:propertyId/assignments
+
+- Body: `{ "userId": "<user id>", "assignedRole": "MANAGER" | "STAFF" | "VIEWER" }`
+  (`assignedRole` is optional and must match the member's current workspace role)
+- Response `201 { success, message, assignment }`
+- Rules: target must be an ACTIVE member with an assignment-scoped role; duplicates
+  are rejected by a partial unique index.
+- Errors: `400` invalid body / not active member / workspace-wide role, `403`, `404`
+  property not found in workspace, `409` duplicate active assignment.
+
+#### GET /workspaces/:workspaceId/properties/:propertyId/assignments
+
+Lists active assignments with safe user fields. Response `200 { success, assignments[] }`.
+
+#### DELETE /workspaces/:workspaceId/properties/:propertyId/assignments/:userId
+
+Revokes an active assignment (`status → REVOKED`). The row is retained for history. A
+new active assignment can be created later. Response `200`. Errors: `404` no active
+assignment.
+
+#### GET /workspaces/:workspaceId/members/:userId/assignments
+
+Lists the active property assignments for a member. Requires
+`property:manage_assignments`. Response `200 { success, userId, assignments[] }`.
+
+### Members and role management (permission-gated)
+
+| Endpoint | Permission |
+|---|---|
+| `GET /workspaces/:workspaceId/members` | `workspace:read` |
+| `PATCH /workspaces/:workspaceId/members/:memberId` | `workspace:manage_members` |
+| `PATCH /workspaces/:workspaceId/members/:memberId/role` | `workspace:manage_roles` |
+| Invitation create/list/revoke/resend | `workspace:manage_members` |
+
+#### PATCH /workspaces/:workspaceId/members/:memberId/role
+
+- Body: `{ "role": "ADMIN" | "MANAGER" | "STAFF" | "VIEWER" }`
+- Rules: an OWNER's role cannot be changed; nobody can change their own role; a role
+  cannot be set to `OWNER` here (ownership transfer is separate); an ADMIN can only
+  grant a role whose permissions they already hold.
+- Response `200 { success, message, member }`
+- Errors: `400` self-change / invalid role / role becomes OWNER per validation,
+  `403` owner or privilege escalation, `404` member not found.
+
+### Tenant self-service (tenants are not workspace members)
+
+Tenant access derives from `Tenant.userId`, never from a workspace role. Endpoints
+under `/tenant` deliberately skip workspace resolution.
+
+#### GET /tenant/me
+
+Lists the tenant records linked to the authenticated user.
+
+- Auth required. Response `200 { success, tenants[] }`.
+
+#### GET /tenant/:tenantId
+
+Returns one tenant record only if `Tenant.userId === authenticated user`. Guessing
+another tenant's id returns `404` (IDOR defense).
+
+- Response `200 { success, tenant }`
+- Errors: `400` invalid id, `401`, `403` inactive tenant, `404` not found / not yours.
+
+### Permission errors
+
+- `401` — no cookie, invalid/expired token, inactive user.
+- `403` — active membership but insufficient permission, suspended membership, or
+  suspended workspace.
+- `404` — resource outside the caller's workspace/resource scope (prevents
+  cross-workspace and cross-tenant existence disclosure).
+

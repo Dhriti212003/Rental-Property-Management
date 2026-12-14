@@ -4,6 +4,7 @@ const router = express.Router();
 const workspaceController = require("./workspace.controller");
 const workspaceMemberRoutes = require("../workspace-members/workspace-member.routes");
 const workspaceInvitationRoutes = require("../workspace-invitations/workspace-invitation.scoped-routes");
+const propertyRoutes = require("../properties/property.routes");
 
 const { requireAuth } = require("../../middlewares/auth.middleware");
 const {
@@ -36,5 +37,7 @@ router.get(
 router.use("/:workspaceId/members", workspaceMemberRoutes);
 
 router.use("/:workspaceId/invitations", workspaceInvitationRoutes);
+
+router.use("/:workspaceId/properties", propertyRoutes);
 
 module.exports = router;

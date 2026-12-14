@@ -9,6 +9,10 @@ const {
   buildInvitationEmail,
 } = require("../../templates/invitation.template");
 const { sendEmail } = require("../../services/email.service");
+const {
+  getEffectivePermissions,
+} = require("../authorization/authorization.service");
+const { getRolePermissions } = require("../authorization/role-permissions");
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -56,7 +60,22 @@ const createInvitation = async ({
   email,
   role,
   invitedBy,
+  actingRole,
 }) => {
+  // An actor may only grant a role whose permission set they already hold. This
+  // blocks an ADMIN from granting permissions beyond their own authority and
+  // keeps OWNER (excluded from INVITABLE_ROLES) unreachable via invitations.
+  const actorPermissions = new Set(getEffectivePermissions(actingRole));
+  const grantedPermissions = getRolePermissions(role);
+
+  if (grantedPermissions.some((permission) => !actorPermissions.has(permission))) {
+    const error = new Error(
+      "You cannot grant a role with permissions you do not hold",
+    );
+    error.statusCode = 403;
+    throw error;
+  }
+
   const existingUser = await User.findOne({ email });
 
   if (existingUser) {

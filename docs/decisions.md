@@ -127,6 +127,10 @@ Reason:
 Enough to prevent unauthorized membership manipulation without prematurely
 designing the full permission matrix.
 
+Status: Superseded for authorization by Decisions 021–028 (Module 3). Module 2
+routes now use the centralized permission middleware; the stored role values are
+retained via aliases.
+
 ## Decision 014: Defer Company Profile Fields
 
 Decision:
@@ -204,6 +208,101 @@ Security stays server-side: the authenticated user's email must equal the invita
 email, so a forwarded or edited URL cannot grant access. Redirects are restricted to
 internal paths to prevent open redirects.
 
+## Decision 021: Centralized Permission Catalog, Deny by Default
+
+Decision:
+Define every permission once in `permissions.constants.js` and map roles to
+permissions in `role-permissions.js`. Controllers call `requirePermission(...)`
+rather than checking role strings. Unknown roles or unknown permission strings
+resolve to "not allowed".
+
+Reason:
+Prevents drift and duplicated checks, makes adding permissions a one-file change,
+and fails closed so a corrupt/future role cannot accidentally gain access. The
+catalog is the only source of accepted permission identifiers; request bodies can
+never introduce one.
+
+## Decision 022: Role Aliases Instead of a Destructive Migration
+
+Decision:
+Keep stored roles `OWNER`/`ADMIN`/`MANAGER`/`STAFF`/`VIEWER` and map `MANAGER` →
+`PROPERTY_MANAGER`, `VIEWER` → `PROPERTY_OWNER_VIEWER` in an alias layer.
+
+Reason:
+Modules 1 and 2 already reference these values (invitations, validation, existing
+records). Aliasing avoids a risky data migration while letting Module 3 and the API
+speak in explicit business concepts. `roleLabel` exposes the concept in responses.
+
+## Decision 023: Workspace Roles and Resource Assignments Are Separate
+
+Decision:
+A membership role grants a permission set; a `PropertyAssignment` grants a specific
+member access to a specific property. OWNER/ADMIN are workspace-scoped; MANAGER,
+STAFF, and VIEWER are assignment-scoped.
+
+Reason:
+A `PROPERTY_MANAGER` may belong to a company workspace but should only touch the
+buildings assigned to them. Encoding this in the role alone cannot express "which
+properties", and encoding it only in assignments would ignore workspace-wide roles.
+The two layers compose: role → what actions, assignment → which resources.
+
+## Decision 024: Tenants Are Not Workspace Members
+
+Decision:
+Model tenants through the `Tenant` collection and its `userId` link. Do not create
+`WorkspaceMember` rows for tenants.
+
+Reason:
+Tenants are customers of a workspace, not staff. Adding them as members would mix
+them into member/role management and risk exposing workspace operations. Deriving
+access from `Tenant.userId` keeps tenant access narrow (own records only) and
+independent of workspace roles. Tenant endpoints skip workspace resolution.
+
+## Decision 025: 404 for Out-of-Scope Resources
+
+Decision:
+Return `404` when a resource is outside the caller's workspace or assignment scope
+(cross-workspace property, unassigned property, another tenant's record). Reserve
+`403` for cases where the caller is known to belong but lacks a permission.
+
+Reason:
+Consistent with Decision 015. A `403`/`404` distinction based on existence would
+let an attacker enumerate IDs across workspaces or tenants. `404` reveals nothing.
+
+## Decision 026: Frontend Permissions Are UX Only
+
+Decision:
+`PermissionProvider` fetches `GET /permissions/me` for the active workspace and
+`<Can>`/route guards use it to hide or block UI. The backend never trusts these.
+
+Reason:
+A hidden button is not a security control. The backend reloads membership and
+recomputes permissions on every request, so frontend state can be treated as a
+convenience that may go stale without ever granting access.
+
+## Decision 027: Partial Unique Index for Active Assignments
+
+Decision:
+Enforce uniqueness on `{ workspaceId, propertyId, userId }` with a partial index
+where `status: "ACTIVE"`, and revoke by setting `status: "REVOKED"`.
+
+Reason:
+Prevents duplicate active assignments at the database layer (race-safe) while keeping
+an assignment history. A revoked row may be followed by a new active row. Revoked rows
+are intentionally retained, so they are not deduplicated.
+
+## Decision 028: Property Owner Is Distinct From Workspace Owner
+
+Decision:
+Record the real-world property owner on `Property.ownerUserId`, separate from the
+workspace `OWNER` membership and from `createdBy`.
+
+Reason:
+A management-company workspace controls operations, but the building may belong to a
+different person (e.g. Priya). Keeping the owner as a property field lets that person
+monitor their properties via a read-only `VIEWER` membership plus assignments, without
+confusing ownership of the workspace with ownership of the real estate.
+
 ## Known Limitations / Deferred
 
 - Email delivery is inline (no queue/retry); a failed send must be resent manually
@@ -212,6 +311,12 @@ internal paths to prevent open redirects.
   production should use a transactional provider and a verified sending domain.
 - No expiry sweep job; expired pending invitations are revoked or renewed lazily on
   the next invite/resend.
-- Full RBAC / permission matrix deferred to Module 3.
+- RBAC covers workspace, property, assignment, and tenant access. Unit, lease,
+  payment, application, and maintenance permissions are defined and mapped but their
+  modules are not built yet (Module 4+).
+- Tenant child-record authorization (leases/payments/maintenance) is prepared through
+  `requireTenantAccess`; only tenant profile access is exercised today.
+- Ownership transfer is intentionally not exposed as an endpoint yet (owner-only
+  permission exists in the catalog).
 - `withTransaction` may retry its callback; workspace creation is not explicitly
   idempotent, which is acceptable for this module.

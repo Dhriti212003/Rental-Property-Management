@@ -1,58 +1,14 @@
-const Workspace = require("../modules/workspaces/workspace.model");
-const WorkspaceMember = require("../modules/workspace-members/workspace-member.model");
+const {
+  resolveWorkspaceContext,
+  loadWorkspaceMembership,
+} = require("./authorization.middleware");
 
-const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
-
+// Composes the shared primitives so Module 2 routes keep a single middleware
+// while reuse stays centralized in authorization.middleware.js.
 const requireWorkspaceMember = async (req, res, next) => {
   try {
-    const { workspaceId } = req.params;
-
-    if (!OBJECT_ID_PATTERN.test(workspaceId)) {
-      const error = new Error("Invalid workspace id");
-      error.statusCode = 400;
-      throw error;
-    }
-
-    const membership = await WorkspaceMember.findOne({
-      workspaceId,
-      userId: req.user._id,
-    });
-
-    if (!membership) {
-      const error = new Error("Workspace not found or access denied");
-      error.statusCode = 404;
-      throw error;
-    }
-
-    if (membership.status === "SUSPENDED") {
-      const error = new Error("Your membership in this workspace is suspended");
-      error.statusCode = 403;
-      throw error;
-    }
-
-    if (membership.status !== "ACTIVE") {
-      const error = new Error("Workspace access denied");
-      error.statusCode = 403;
-      throw error;
-    }
-
-    const workspace = await Workspace.findById(workspaceId);
-
-    if (!workspace) {
-      const error = new Error("Workspace not found or access denied");
-      error.statusCode = 404;
-      throw error;
-    }
-
-    if (workspace.status !== "ACTIVE") {
-      const error = new Error("Workspace is suspended");
-      error.statusCode = 403;
-      throw error;
-    }
-
-    req.workspace = workspace;
-    req.membership = membership;
-
+    await resolveWorkspaceContext(req);
+    await loadWorkspaceMembership(req);
     next();
   } catch (error) {
     next(error);

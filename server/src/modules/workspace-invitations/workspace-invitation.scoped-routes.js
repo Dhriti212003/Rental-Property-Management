@@ -5,8 +5,11 @@ const workspaceInvitationController = require("./workspace-invitation.controller
 const { requireAuth } = require("../../middlewares/auth.middleware");
 const {
   requireWorkspaceMember,
-  requireWorkspaceRole,
 } = require("../../middlewares/workspace.middleware");
+const {
+  requirePermission,
+} = require("../../middlewares/authorization.middleware");
+const { PERMISSIONS } = require("../authorization/permissions.constants");
 const validate = require("../../utils/validate");
 const {
   invitationLimiter,
@@ -22,7 +25,7 @@ router.post(
   requireAuth,
   validate(workspaceParamSchema, "params"),
   requireWorkspaceMember,
-  requireWorkspaceRole("OWNER", "ADMIN"),
+  requirePermission(PERMISSIONS.WORKSPACE_MANAGE_MEMBERS),
   invitationLimiter,
   validate(createInvitationSchema),
   workspaceInvitationController.create,
@@ -33,7 +36,7 @@ router.get(
   requireAuth,
   validate(workspaceParamSchema, "params"),
   requireWorkspaceMember,
-  requireWorkspaceRole("OWNER", "ADMIN"),
+  requirePermission(PERMISSIONS.WORKSPACE_MANAGE_MEMBERS),
   workspaceInvitationController.list,
 );
 
@@ -42,7 +45,7 @@ router.delete(
   requireAuth,
   validate(invitationParamSchema, "params"),
   requireWorkspaceMember,
-  requireWorkspaceRole("OWNER", "ADMIN"),
+  requirePermission(PERMISSIONS.WORKSPACE_MANAGE_MEMBERS),
   workspaceInvitationController.revoke,
 );
 
@@ -51,7 +54,7 @@ router.post(
   requireAuth,
   validate(invitationParamSchema, "params"),
   requireWorkspaceMember,
-  requireWorkspaceRole("OWNER", "ADMIN"),
+  requirePermission(PERMISSIONS.WORKSPACE_MANAGE_MEMBERS),
   invitationLimiter,
   workspaceInvitationController.resend,
 );

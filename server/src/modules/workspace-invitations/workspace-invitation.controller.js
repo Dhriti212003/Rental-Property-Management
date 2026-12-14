@@ -17,6 +17,7 @@ const create = async (req, res, next) => {
         email: req.body.email,
         role: req.body.role,
         invitedBy: req.user,
+        actingRole: req.membership.role,
       });
 
     const payload = {

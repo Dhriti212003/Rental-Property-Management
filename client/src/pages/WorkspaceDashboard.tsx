@@ -10,6 +10,7 @@ import {
   updateMemberStatusRequest,
 } from "../services/workspaces";
 import { getErrorMessage } from "../utils/getErrorMessage";
+import { Can } from "../components/Can";
 import type {
   InvitationItem,
   MembershipStatus,
@@ -214,8 +215,6 @@ function WorkspaceDashboardPage() {
     return null;
   }
 
-  const canManage = workspace.role === "OWNER" || workspace.role === "ADMIN";
-
   return (
     <div style={{ maxWidth: 760, margin: "3rem auto", fontFamily: "system-ui" }}>
       <Link to="/workspaces">← Back to workspaces</Link>
@@ -251,7 +250,9 @@ function WorkspaceDashboardPage() {
               <th style={{ padding: "0.5rem" }}>Email</th>
               <th style={{ padding: "0.5rem" }}>Role</th>
               <th style={{ padding: "0.5rem" }}>Status</th>
-              {canManage ? <th style={{ padding: "0.5rem" }}>Actions</th> : null}
+              <Can permission="workspace:manage_members">
+                <th style={{ padding: "0.5rem" }}>Actions</th>
+              </Can>
             </tr>
           </thead>
           <tbody>
@@ -261,7 +262,7 @@ function WorkspaceDashboardPage() {
                 <td style={{ padding: "0.5rem" }}>{member.user.email}</td>
                 <td style={{ padding: "0.5rem" }}>{member.role}</td>
                 <td style={{ padding: "0.5rem" }}>{member.status}</td>
-                {canManage ? (
+                <Can permission="workspace:manage_members">
                   <td style={{ padding: "0.5rem" }}>
                     {member.role === "OWNER" ? (
                       <span style={{ color: "#999" }}>—</span>
@@ -274,14 +275,14 @@ function WorkspaceDashboardPage() {
                       </button>
                     )}
                   </td>
-                ) : null}
+                </Can>
               </tr>
             ))}
           </tbody>
         </table>
       </section>
 
-      {canManage ? (
+      <Can permission="workspace:manage_members">
         <section style={{ marginTop: "2rem" }}>
           <h2>Pending invitations</h2>
 
@@ -325,9 +326,9 @@ function WorkspaceDashboardPage() {
             </table>
           )}
         </section>
-      ) : null}
+      </Can>
 
-      {canManage ? (
+      <Can permission="workspace:manage_members">
         <section style={{ marginTop: "2rem" }}>
           <h2>Invite a member</h2>
 
@@ -390,7 +391,7 @@ function WorkspaceDashboardPage() {
             </button>
           </form>
         </section>
-      ) : null}
+      </Can>
     </div>
   );
 }

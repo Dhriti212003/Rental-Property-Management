@@ -3,6 +3,8 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthProvider";
 import { WorkspaceProvider } from "./context/WorkspaceProvider";
+import { PermissionProvider } from "./context/PermissionProvider";
+import { RequireWorkspaceMembership } from "./components/guards";
 import { useAuth } from "./context/auth-context";
 import AcceptInvitationPage from "./pages/AcceptInvitation";
 import LoginPage from "./pages/Login";
@@ -47,43 +49,47 @@ function App() {
     <BrowserRouter>
       <AuthProvider>
         <WorkspaceProvider>
-          <Routes>
-            <Route path="/" element={<Navigate to="/workspaces" replace />} />
-            <Route
-              path="/login"
-              element={
-                <PublicOnlyRoute>
-                  <LoginPage />
-                </PublicOnlyRoute>
-              }
-            />
-            <Route
-              path="/register"
-              element={
-                <PublicOnlyRoute>
-                  <RegisterPage />
-                </PublicOnlyRoute>
-              }
-            />
-            <Route
-              path="/workspaces"
-              element={
-                <ProtectedRoute>
-                  <WorkspacesPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/workspaces/:workspaceId"
-              element={
-                <ProtectedRoute>
-                  <WorkspaceDashboardPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <PermissionProvider>
+            <Routes>
+              <Route path="/" element={<Navigate to="/workspaces" replace />} />
+              <Route
+                path="/login"
+                element={
+                  <PublicOnlyRoute>
+                    <LoginPage />
+                  </PublicOnlyRoute>
+                }
+              />
+              <Route
+                path="/register"
+                element={
+                  <PublicOnlyRoute>
+                    <RegisterPage />
+                  </PublicOnlyRoute>
+                }
+              />
+              <Route
+                path="/workspaces"
+                element={
+                  <ProtectedRoute>
+                    <WorkspacesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspaces/:workspaceId"
+                element={
+                  <ProtectedRoute>
+                    <RequireWorkspaceMembership>
+                      <WorkspaceDashboardPage />
+                    </RequireWorkspaceMembership>
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </PermissionProvider>
         </WorkspaceProvider>
       </AuthProvider>
     </BrowserRouter>

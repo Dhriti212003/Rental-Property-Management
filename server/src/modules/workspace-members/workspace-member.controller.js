@@ -34,7 +34,27 @@ const updateStatus = async (req, res, next) => {
   }
 };
 
+const changeRole = async (req, res, next) => {
+  try {
+    const member = await workspaceMemberService.changeMemberRole({
+      workspaceId: req.workspace._id,
+      memberId: req.params.memberId,
+      role: req.body.role,
+      actingMembership: req.membership,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Member role updated successfully",
+      member,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   list,
   updateStatus,
+  changeRole,
 };

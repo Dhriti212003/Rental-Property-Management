@@ -77,6 +77,85 @@ user's email must equal this value. Resending rotates `tokenHash` and renews
 `expiresAt` on the same document, so at most one token is ever valid. No email
 content or delivery logs are stored in the database.
 
+### Property (Module 3 scaffold)
+
+> Minimal record to exercise authorization. The full Properties module (address,
+> units, media, publishing) arrives in Module 4.
+
+| Field | Type | Notes |
+|---|---|---|
+| `_id` | ObjectId | Primary key |
+| `workspaceId` | ObjectId → Workspace | Required; tenancy boundary |
+| `name` | String | Required, 2-120 chars |
+| `ownerUserId` | ObjectId → User | Real-world property owner (e.g. Priya); nullable. Distinct from workspace `OWNER` |
+| `createdBy` | ObjectId → User | Required; workspace user who created the record |
+| `status` | String | Enum `ACTIVE` / `ARCHIVED`, default `ACTIVE` |
+| `createdAt` / `updatedAt` | Date | timestamps |
+
+Indexes:
+
+- `{ workspaceId: 1, status: 1 }` - list properties in a workspace.
+- `{ ownerUserId: 1, workspaceId: 1 }` - "properties owned by this user" (owner
+  monitoring).
+
+`ownerUserId` is intentionally separate from `Workspace.createdBy`/membership roles:
+the person who owns the building is not necessarily the workspace owner or the manager.
+
+### PropertyAssignment (Module 3)
+
+Grants an assignment-scoped member access to one property. OWNER/ADMIN are never
+represented here because they already have workspace-wide access.
+
+| Field | Type | Notes |
+|---|---|---|
+| `_id` | ObjectId | Primary key |
+| `workspaceId` | ObjectId → Workspace | Required |
+| `propertyId` | ObjectId → Property | Required |
+| `userId` | ObjectId → User | Required; the assigned member |
+| `assignedRole` | String | Enum `MANAGER`/`STAFF`/`VIEWER`; must match membership role |
+| `assignedBy` | ObjectId → User | Required; who granted the assignment |
+| `status` | String | Enum `ACTIVE`/`REVOKED`, default `ACTIVE` |
+| `createdAt` / `updatedAt` | Date | timestamps |
+
+Indexes:
+
+- `{ workspaceId: 1, propertyId: 1, userId: 1 }` **unique partial** where
+  `status: "ACTIVE"` - prevents duplicate active assignments while retaining revoked
+  history. A new ACTIVE row is allowed after a revoke.
+- `{ workspaceId: 1, userId: 1, status: 1 }` - "which properties is this user
+  assigned to?"
+- `{ workspaceId: 1, propertyId: 1, status: 1 }` - "who is assigned to this property?"
+
+Limitation: MongoDB partial unique indexes on a single status value mean at most one
+ACTIVE row per `(workspace, property, user)`. Revoked rows are unbounded (history) and
+are not deduplicated, which is acceptable for an audit trail.
+
+### Tenant (Module 3 scaffold)
+
+> Minimal record to exercise tenant-resource authorization. The full Tenant module
+> (applications, leases, onboarding) arrives later. A tenant is **not** a workspace
+> member.
+
+| Field | Type | Notes |
+|---|---|---|
+| `_id` | ObjectId | Primary key |
+| `workspaceId` | ObjectId → Workspace | Required; which workspace manages this tenancy |
+| `userId` | ObjectId → User | Required; the tenant's own login account |
+| `propertyId` | ObjectId → Property | Required |
+| `createdBy` | ObjectId → User | Required; the manager who created the record |
+| `status` | String | Enum `ACTIVE` / `INACTIVE`, default `ACTIVE` |
+| `createdAt` / `updatedAt` | Date | timestamps |
+
+Indexes:
+
+- `{ workspaceId: 1, userId: 1 }` **unique** - one tenant identity per user per
+  workspace.
+- `{ userId: 1, status: 1 }` - tenant self-service: "which tenant records belong to me?"
+- `{ workspaceId: 1, propertyId: 1, status: 1 }` - management queries per property.
+
+Tenant authorization is derived from `Tenant.userId === authenticated user`; no
+`WorkspaceMember` row is created for tenants.
+
 ## Relationships / ER Diagram
 
 ```
@@ -118,6 +197,29 @@ content or delivery logs are stored in the database.
 - **WorkspaceInvitation → WorkspaceMember (on accept):** creates or reactivates the
   matching membership, then the invitation becomes `ACCEPTED`.
 
+Resource-level relationships (Module 3):
+
+```
+   Workspace 1 ──── *  Property
+       │                  │ 1
+       │                  │
+       │                  ├──────── *  PropertyAssignment  * ──── 1 User
+       │                  │                    (workspaceId + propertyId + userId)
+       │                  │
+       │                  └──────── *  Tenant  * ──── 1 User (tenant's account)
+       │
+       └──── *  WorkspaceMember * ──── 1 User
+```
+
+- **Workspace → Property:** one-to-many; every property belongs to exactly one workspace.
+- **Property → ownerUserId User:** many-to-one; the real-world owner (may be null).
+- **Property ↔ User via PropertyAssignment:** many-to-many with per-link attributes
+  (`assignedRole`, `status`, `assignedBy`), scoped to a workspace.
+- **Workspace/Property → Tenant:** one-to-many; a tenant record links a user login to
+  a property managed by the workspace. Tenants have no `WorkspaceMember` row.
+- Assignment and tenant references are validated server-side so they always point at
+  records in the same workspace.
+
 ## Why Membership Is a Separate Collection
 
 - It is a many-to-many relationship with **per-link attributes** (role, status, joinedAt).
@@ -128,8 +230,9 @@ content or delivery logs are stored in the database.
 
 ## Planned Entities (future modules)
 
-Property, Unit, Tenant, Lease, Payment, MaintenanceRequest, RentalApplication,
-PropertyEnquiry, PropertyViewing, TenantInvitation, TenantAccessRequest.
+Unit, Lease, Payment, MaintenanceRequest, RentalApplication, PropertyEnquiry,
+PropertyViewing, TenantInvitation, TenantAccessRequest.
 
-Workspace-owned records will carry `workspaceId` and be queried only within a
-verified workspace context.
+`Property` and `Tenant` exist today as authorization scaffolds (Module 3); their full
+feature sets and child records arrive in later modules. Workspace-owned records carry
+`workspaceId` and are queried only within a verified workspace context.

@@ -29,7 +29,7 @@ A request travels through these layers:
 1. Route (`*.routes.js`) - maps method + path to middleware and controller.
 2. Validation middleware (`utils/validate.js` + `*.validation.js`) - validates and normalizes input with Zod.
 3. Auth middleware (`middlewares/auth.middleware.js`) - verifies the JWT cookie, loads the user, enforces ACTIVE status, attaches `req.user`.
-4. Workspace middleware (`middlewares/workspace.middleware.js`) - verifies an ACTIVE membership for the user + `workspaceId`, attaches `req.workspace` and `req.membership`; optional role gate.
+4. Authorization (`middlewares/authorization.middleware.js`) - resolves the workspace, loads the ACTIVE membership, enforces permission checks, and applies resource-level access (property assignment / tenant ownership); `workspace.middleware.js` composes the same primitives for Module 2 routes.
 5. Rate-limit middleware (`middlewares/rate-limit.middleware.js`) - throttles invitation create/resend per IP.
 6. Controller (`*.controller.js`) - HTTP concerns (status codes, cookies, response shape).
 7. Service (`*.service.js`) - business logic and database access.
@@ -205,21 +205,174 @@ never creates duplicate invitations. Delivery failure leaves the renewed invite
 - HTML email content escapes dynamic values; the subject strips CR/LF.
 - Logs include recipient and SMTP error codes but never passwords or tokens.
 
+## Role-Based Access Control (Module 3)
+
+Module 3 adds a centralized permission layer on top of Module 2 memberships. It is
+the **server-side security boundary**; frontend checks are only for user experience.
+
+### Layers
+
+- `modules/authorization/permissions.constants.js` - the single permission catalog
+  (`resource:action` identifiers) plus tenant self-permissions.
+- `modules/authorization/role-permissions.js` - role aliases, resource scopes, and the
+  role → permission mapping. Unknown roles resolve to no permissions (deny by default).
+- `modules/authorization/authorization.service.js` - pure helpers (`hasPermission`,
+  `hasAllPermissions`, `hasAnyPermission`, `describeMembership`) that never read a
+  frontend-supplied role.
+- `middlewares/authorization.middleware.js` - `resolveWorkspace`,
+  `requireWorkspaceMembership`, `requirePermission`, `verifyPropertyAccess`.
+- `modules/properties/*` - `Property`, `PropertyAssignment`, read-only property routes,
+  and assignment management.
+- `modules/tenants/*` - `Tenant` model and `requireTenantAccess` guard.
+- `modules/permissions/*` - `GET /api/permissions/me`.
+
+### Role aliases
+
+The database stores the Module 2 values to avoid a destructive migration. Module 3
+maps them to business concepts:
+
+| Stored role | Concept | Scope |
+|---|---|---|
+| `OWNER` | Workspace owner | `WORKSPACE` |
+| `ADMIN` | Administrator | `WORKSPACE` |
+| `MANAGER` | `PROPERTY_MANAGER` | `ASSIGNED_PROPERTIES` |
+| `STAFF` | Staff | `ASSIGNED_PROPERTIES` |
+| `VIEWER` | `PROPERTY_OWNER_VIEWER` | `ASSIGNED_PROPERTIES` |
+
+### Role → permission matrix
+
+`✓` = granted. ADMIN = every permission except `workspace:delete` and
+`workspace:transfer_ownership`.
+
+| Permission | OWNER | ADMIN | PROPERTY_MANAGER | STAFF | PROPERTY_OWNER_VIEWER |
+|---|---|---|---|---|---|
+| `workspace:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `workspace:update` | ✓ | ✓ | | | |
+| `workspace:delete` | ✓ | | | | |
+| `workspace:manage_members` | ✓ | ✓ | | | |
+| `workspace:manage_roles` | ✓ | ✓ | | | |
+| `workspace:transfer_ownership` | ✓ | | | | |
+| `property:create` | ✓ | ✓ | | | |
+| `property:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `property:update` | ✓ | ✓ | ✓ | | |
+| `property:delete` | ✓ | ✓ | | | |
+| `property:publish` | ✓ | ✓ | | | |
+| `property:manage_assignments` | ✓ | ✓ | | | |
+| `unit:create/update/delete` | ✓ | ✓ | ✓ | | |
+| `unit:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `tenant:create/update/delete` | ✓ | ✓ | ✓ | | |
+| `tenant:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `application:read` | ✓ | ✓ | ✓ | | |
+| `application:review/approve/reject` | ✓ | ✓ | ✓ | | |
+| `lease:create/update/terminate` | ✓ | ✓ | ✓ | | |
+| `lease:read` | ✓ | ✓ | ✓ | | ✓ |
+| `payment:read` | ✓ | ✓ | ✓ | | ✓ |
+| `payment:record/update` | ✓ | ✓ | ✓ | | |
+| `payment:manage` | ✓ | ✓ | | | |
+| `maintenance:create` | ✓ | ✓ | ✓ | ✓ | |
+| `maintenance:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `maintenance:assign/update` | ✓ | ✓ | ✓ | ✓ | |
+| `maintenance:delete` | ✓ | ✓ | | | |
+| `report:read` | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `report:export` | ✓ | ✓ | | | |
+
+The exact sets live in `role-permissions.js`; the matrix is a human-readable summary.
+
+### Request authorization flow
+
+```
+authenticate            requireAuth: verify cookie JWT, load ACTIVE user
+      ↓
+resolveWorkspace        validate id; load workspace; 404 if missing
+      ↓
+requireWorkspaceMembership
+                        load membership for (workspaceId, userId)
+                        SUSPENDED → 403; not ACTIVE → 403; workspace not ACTIVE → 403
+                        non-member → 404 (prevents enumeration)
+      ↓
+requirePermission(...)  resolve permissions from the stored role; all required
+                        permissions must be held → else 403
+      ↓
+verifyResourceAccess    property must exist AND belong to workspaceId AND, for
+                        assignment-scoped roles, have an ACTIVE PropertyAssignment
+                        → else 404
+      ↓
+controller → service
+```
+
+### Resource-level authorization
+
+Workspace permissions alone are not enough. `MANAGER`, `STAFF`, and `VIEWER` are
+**assignment-scoped**: they only reach properties with an ACTIVE `PropertyAssignment`.
+OWNER/ADMIN are `WORKSPACE`-scoped and reach every property.
+
+- Property access always queries by `{ _id, workspaceId }` first, then checks the
+  assignment for scoped roles. Cross-workspace ids and unassigned properties both
+  return `404`.
+- Listing properties for scoped roles first loads the caller's active assignments and
+  restricts the property query to those ids.
+
+### Property owner vs workspace owner
+
+These are deliberately distinct:
+
+- **Workspace owner** (`OWNER` membership) controls the workspace.
+- **Property owner** is a real-world person who owns a building. The `Property.ownerUserId`
+  field records them independently of who created or manages the record.
+- **Managing organization** is the company workspace that operates the property.
+- **Property manager / staff** are assigned operational users.
+
+A property owner monitoring a company-managed property is represented as a `VIEWER`
+membership (concept `PROPERTY_OWNER_VIEWER`) **plus** active `PropertyAssignment`
+rows for their own properties. They receive read-only permissions and see only those
+assignments. They never gain workspace administration.
+
+### Tenant authorization
+
+Tenants are **not** workspace members and are not added to `WorkspaceMember`. A
+`Tenant` document links a `User` to a workspace and property. Access is derived from
+`Tenant.userId === authenticated user`:
+
+- `GET /api/tenant/me` lists only the caller's tenant records.
+- `GET /api/tenant/:tenantId` queries `{ _id, userId }`, so guessing another id returns
+  `404`.
+- Future lease/payment/maintenance routes reuse the `requireTenantAccess` guard and
+  must verify the child record belongs to `req.tenant`.
+
+### Frontend vs backend authorization
+
+- **Backend** is authoritative: it reloads the membership and recomputes permissions on
+  every request, so role changes, suspensions, and revoked assignments take effect
+  immediately. It never trusts a role, permission, `userId`, or `workspaceId` from the
+  client.
+- **Frontend** mirrors effective permissions for UX only. `PermissionProvider` calls
+  `GET /api/permissions/me` whenever the active workspace or user changes, `<Can>`
+  hides/disables actions, and route guards block pages. These are conveniences and never
+  replace backend checks.
+
 ## Frontend Structure
 
 - `services/api.ts` - Axios instance with `withCredentials: true`.
 - `services/auth.ts`, `services/workspaces.ts` - typed API calls (including invitation
   create/list/resend).
+- `services/permissions.ts` - `GET /permissions/me` for the active workspace.
 - `context/AuthProvider.tsx` - auth state + session restoration.
 - `context/WorkspaceProvider.tsx` - workspace list, active workspace, creation.
+- `context/PermissionProvider.tsx` - effective permissions/membership for the active
+  workspace, refreshed on login, workspace switch, reload, and manual refresh.
+- `components/Can.tsx` - permission-aware rendering (hide/disable actions).
+- `components/guards.tsx` - `RequireWorkspaceMembership` (active membership) and
+  `RequirePermission` route guards.
 - `pages/Workspaces.tsx` - list, create, accept invitation, logout.
 - `pages/WorkspaceDashboard.tsx` - workspace details, members, pending invitations
-  list with resend, invite form with loading/error/failure-warning states.
+  list with resend, invite form with loading/error/failure-warning states; member
+  actions and the invite panel are gated with `<Can permission="workspace:manage_members">`.
 - `pages/AcceptInvitation.tsx` - public `/accept-invitation?token=...` page: reads the
   token from the URL, prompts login/register when unauthenticated (preserving the
   token), and auto-accepts once authenticated.
 - `utils/redirect.ts` - returns an internal-only redirect target after login/register.
-- `App.tsx` - routing with protected / public-only guards plus the public accept route.
+- `App.tsx` - routing with protected / public-only guards, the workspace-membership
+  guard, and the public accept route.
 
 Authentication state answers "who am I"; workspace state answers "which tenancy
 am I currently viewing". They are separate contexts because a user can switch
@@ -228,7 +381,9 @@ workspaces without changing identity.
 ## Multi-Tenancy
 
 Shared database, workspace-level isolation. Roles are workspace-scoped, so the
-User model intentionally has no global role field.
+User model intentionally has no global role field. Within a workspace, access is
+further narrowed by resource-level assignments for `MANAGER`/`STAFF`/`VIEWER`, and
+tenants are isolated through their `Tenant.userId` link rather than membership.
 
 ## User Experiences
 
