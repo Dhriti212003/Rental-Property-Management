@@ -12,7 +12,11 @@ const validate = (schema, source = "body") => (req, res, next) => {
     });
   }
 
-  if (source !== "params") {
+  // Express 5 exposes req.query through a read-only getter, so parsed query
+  // data is stored separately and read via req.validatedQuery.
+  if (source === "query") {
+    req.validatedQuery = result.data;
+  } else if (source !== "params") {
     req[source] = result.data;
   }
 

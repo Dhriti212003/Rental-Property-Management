@@ -2,6 +2,7 @@ const Workspace = require("../modules/workspaces/workspace.model");
 const WorkspaceMember = require("../modules/workspace-members/workspace-member.model");
 const Property = require("../modules/properties/property.model");
 const PropertyAssignment = require("../modules/properties/property-assignment.model");
+const Unit = require("../modules/units/unit.model");
 const {
   hasAllPermissions,
 } = require("../modules/authorization/authorization.service");
@@ -159,6 +160,43 @@ const verifyPropertyAccess = async (req, res, next) => {
   }
 };
 
+// Ensures a unit exists inside the already-verified parent property and the
+// active workspace. Must run AFTER verifyPropertyAccess. Archived units are
+// hidden from normal reads/writes.
+const verifyUnitAccess = async (req, res, next) => {
+  try {
+    const { unitId } = req.params;
+
+    if (!unitId) {
+      throw httpError("Unit id is required", 400);
+    }
+
+    if (!OBJECT_ID_PATTERN.test(unitId)) {
+      throw httpError("Invalid unit id", 400);
+    }
+
+    if (!req.property) {
+      throw httpError("Property not found", 404);
+    }
+
+    const unit = await Unit.findOne({
+      _id: unitId,
+      workspaceId: req.workspace._id,
+      propertyId: req.property._id,
+      isArchived: false,
+    });
+
+    if (!unit) {
+      throw httpError("Unit not found", 404);
+    }
+
+    req.unit = unit;
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   OBJECT_ID_PATTERN,
   resolveWorkspaceContext,
@@ -167,4 +205,5 @@ module.exports = {
   requireWorkspaceMembership,
   requirePermission,
   verifyPropertyAccess,
+  verifyUnitAccess,
 };

@@ -5,6 +5,7 @@ const Workspace = require("../../src/modules/workspaces/workspace.model");
 const WorkspaceMember = require("../../src/modules/workspace-members/workspace-member.model");
 const Property = require("../../src/modules/properties/property.model");
 const PropertyAssignment = require("../../src/modules/properties/property-assignment.model");
+const Unit = require("../../src/modules/units/unit.model");
 const Tenant = require("../../src/modules/tenants/tenant.model");
 
 const PASSWORD = "Password12345!";
@@ -82,6 +83,42 @@ const createFixtures = async () => {
     createdBy: ownerB._id,
   });
 
+  const [mapleUnit101, mapleUnit102, oakUnit201] = await Unit.create([
+    {
+      workspaceId: workspaceA._id,
+      propertyId: maple._id,
+      unitNumber: "A-101",
+      unitType: "2BHK",
+      bedrooms: 2,
+      bathrooms: 2,
+      monthlyRent: 25000,
+      status: "AVAILABLE",
+      createdBy: ownerA._id,
+    },
+    {
+      workspaceId: workspaceA._id,
+      propertyId: maple._id,
+      unitNumber: "A-102",
+      unitType: "3BHK",
+      bedrooms: 3,
+      bathrooms: 3,
+      monthlyRent: 35000,
+      status: "OCCUPIED",
+      createdBy: ownerA._id,
+    },
+    {
+      workspaceId: workspaceA._id,
+      propertyId: oak._id,
+      unitNumber: "B-201",
+      unitType: "1BHK",
+      bedrooms: 1,
+      bathrooms: 1,
+      monthlyRent: 18000,
+      status: "AVAILABLE",
+      createdBy: ownerA._id,
+    },
+  ]);
+
   await PropertyAssignment.create([
     { workspaceId: workspaceA._id, propertyId: maple._id, userId: alex._id, assignedRole: "MANAGER", assignedBy: ownerA._id, status: "ACTIVE" },
     { workspaceId: workspaceA._id, propertyId: oak._id, userId: alex._id, assignedRole: "MANAGER", assignedBy: ownerA._id, status: "ACTIVE" },
@@ -116,6 +153,11 @@ const createFixtures = async () => {
       ownerB: membershipByUser.get(ownerB._id.toString()),
     },
     properties: { maple, oak, pine, cedar },
+    units: {
+      maple101: mapleUnit101,
+      maple102: mapleUnit102,
+      oak201: oakUnit201,
+    },
     tenants: { a: tenantRecordA, b: tenantRecordB },
   };
 };

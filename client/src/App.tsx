@@ -4,10 +4,17 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./context/AuthProvider";
 import { WorkspaceProvider } from "./context/WorkspaceProvider";
 import { PermissionProvider } from "./context/PermissionProvider";
-import { RequireWorkspaceMembership } from "./components/guards";
+import {
+  RequirePermission,
+  RequireWorkspaceMembership,
+} from "./components/guards";
 import { useAuth } from "./context/auth-context";
 import AcceptInvitationPage from "./pages/AcceptInvitation";
+import CreatePropertyPage from "./pages/CreateProperty";
+import EditPropertyPage from "./pages/EditProperty";
 import LoginPage from "./pages/Login";
+import PropertiesPage from "./pages/Properties";
+import PropertyDetailsPage from "./pages/PropertyDetails";
 import RegisterPage from "./pages/Register";
 import WorkspaceDashboardPage from "./pages/WorkspaceDashboard";
 import WorkspacesPage from "./pages/Workspaces";
@@ -82,6 +89,54 @@ function App() {
                   <ProtectedRoute>
                     <RequireWorkspaceMembership>
                       <WorkspaceDashboardPage />
+                    </RequireWorkspaceMembership>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspaces/:workspaceId/properties"
+                element={
+                  <ProtectedRoute>
+                    <RequireWorkspaceMembership>
+                      <RequirePermission permission="property:read">
+                        <PropertiesPage />
+                      </RequirePermission>
+                    </RequireWorkspaceMembership>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspaces/:workspaceId/properties/new"
+                element={
+                  <ProtectedRoute>
+                    <RequireWorkspaceMembership>
+                      <RequirePermission permission="property:create">
+                        <CreatePropertyPage />
+                      </RequirePermission>
+                    </RequireWorkspaceMembership>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspaces/:workspaceId/properties/:propertyId"
+                element={
+                  <ProtectedRoute>
+                    <RequireWorkspaceMembership>
+                      <RequirePermission permission="property:read">
+                        <PropertyDetailsPage />
+                      </RequirePermission>
+                    </RequireWorkspaceMembership>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/workspaces/:workspaceId/properties/:propertyId/edit"
+                element={
+                  <ProtectedRoute>
+                    <RequireWorkspaceMembership>
+                      <RequirePermission permission="property:update">
+                        <EditPropertyPage />
+                      </RequirePermission>
                     </RequireWorkspaceMembership>
                   </ProtectedRoute>
                 }

@@ -221,6 +221,12 @@ function WorkspaceDashboardPage() {
 
       <h1>{workspace.name}</h1>
 
+      <p>
+        <Link to={`/workspaces/${workspaceId}/properties`}>
+          Manage properties and units
+        </Link>
+      </p>
+
       <ul style={{ listStyle: "none", padding: 0, lineHeight: 1.8 }}>
         <li>
           <strong>Type:</strong> {workspace.type}

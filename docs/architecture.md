@@ -29,7 +29,7 @@ A request travels through these layers:
 1. Route (`*.routes.js`) - maps method + path to middleware and controller.
 2. Validation middleware (`utils/validate.js` + `*.validation.js`) - validates and normalizes input with Zod.
 3. Auth middleware (`middlewares/auth.middleware.js`) - verifies the JWT cookie, loads the user, enforces ACTIVE status, attaches `req.user`.
-4. Authorization (`middlewares/authorization.middleware.js`) - resolves the workspace, loads the ACTIVE membership, enforces permission checks, and applies resource-level access (property assignment / tenant ownership); `workspace.middleware.js` composes the same primitives for Module 2 routes.
+4. Authorization (`middlewares/authorization.middleware.js`) - resolves the workspace, loads the ACTIVE membership, enforces permission checks, and applies resource-level access (`verifyPropertyAccess`, `verifyUnitAccess`, property assignment / tenant ownership); `workspace.middleware.js` composes the same primitives for Module 2 routes.
 5. Rate-limit middleware (`middlewares/rate-limit.middleware.js`) - throttles invitation create/resend per IP.
 6. Controller (`*.controller.js`) - HTTP concerns (status codes, cookies, response shape).
 7. Service (`*.service.js`) - business logic and database access.
@@ -220,9 +220,11 @@ the **server-side security boundary**; frontend checks are only for user experie
   `hasAllPermissions`, `hasAnyPermission`, `describeMembership`) that never read a
   frontend-supplied role.
 - `middlewares/authorization.middleware.js` - `resolveWorkspace`,
-  `requireWorkspaceMembership`, `requirePermission`, `verifyPropertyAccess`.
-- `modules/properties/*` - `Property`, `PropertyAssignment`, read-only property routes,
-  and assignment management.
+  `requireWorkspaceMembership`, `requirePermission`, `verifyPropertyAccess`,
+  `verifyUnitAccess`.
+- `modules/properties/*` - `Property`, `PropertyAssignment`, full property CRUD,
+  lifecycle routes, summary, and assignment management.
+- `modules/units/*` - `Unit` CRUD, lifecycle transitions, and soft deletion.
 - `modules/tenants/*` - `Tenant` model and `requireTenantAccess` guard.
 - `modules/permissions/*` - `GET /api/permissions/me`.
 
@@ -350,23 +352,129 @@ Tenants are **not** workspace members and are not added to `WorkspaceMember`. A
   hides/disables actions, and route guards block pages. These are conveniences and never
   replace backend checks.
 
+## Properties & Units (Module 4)
+
+### Domain ownership
+
+- A `Property` belongs to exactly one `Workspace` (`workspaceId`).
+- A `Unit` belongs to exactly one `Property`; it stores both `workspaceId` and
+  `propertyId`. Both ids are copied from the verified route params, never from the
+  request body, so a unit cannot be moved across properties or tenants.
+- `Property.ownerUserId` is the real-world owner and remains distinct from the
+  workspace `OWNER` membership and from `createdBy`/`updatedBy`.
+- Units are never embedded in the property document; they live in their own collection
+  so future leases and payments can reference them and pagination stays bounded.
+
+### Property lifecycle
+
+```
+ACTIVE ⇄ INACTIVE
+   │         │
+   └─────────┴──▶ ARCHIVED (terminal in Module 4)
+```
+
+- Creation accepts only `ACTIVE`/`INACTIVE`; it can never archive a property.
+- `ARCHIVED` requires `property:delete` (not just `property:update`) and is rejected
+  while any non-archived unit is `OCCUPIED` or `RESERVED`.
+- Archiving is terminal here; there is no cascade delete of units or assignments.
+- Management listings exclude `ARCHIVED` properties by default. They are returned only
+  when the caller explicitly filters `?status=ARCHIVED`.
+- Unit create/update/status/archive under an `ARCHIVED` property returns `409`.
+
+### Listing lifecycle (separate from operational status)
+
+```
+DRAFT ⇄ UNLISTED ⇄ PUBLISHED
+  └───────┴──────────┴──▶ ARCHIVED (terminal)
+```
+
+- `listingStatus` is independent of `status`, so a property can be operationally
+  `INACTIVE` while its listing is `PUBLISHED`, or `ACTIVE` while `UNLISTED`.
+- Creation accepts only `DRAFT`/`UNLISTED`; publishing or archiving requires the
+  dedicated `PATCH /listing-status` endpoint and `property:publish`.
+- An `ARCHIVED` property cannot transition to `PUBLISHED`.
+
+### Unit lifecycle and soft deletion
+
+```
+AVAILABLE ──▶ RESERVED / OCCUPIED / MAINTENANCE / INACTIVE
+RESERVED  ──▶ AVAILABLE / OCCUPIED / INACTIVE
+OCCUPIED  ──▶ AVAILABLE / MAINTENANCE
+MAINTENANCE ─▶ AVAILABLE / INACTIVE
+INACTIVE  ──▶ AVAILABLE
+```
+
+- Creation accepts only `AVAILABLE`/`INACTIVE`/`MAINTENANCE`; `OCCUPIED` and
+  `RESERVED` are outcomes of future lease/reservation workflows, not manual create
+  choices.
+- `DELETE /units/:unitId` is a soft delete: sets `isArchived: true` and `archivedAt`.
+  No document is removed, preserving future lease/payment history.
+- Archived units are hidden from listings and detail access (`404`). Deleting is
+  blocked while the unit is `OCCUPIED` or `RESERVED`.
+- Unit numbers are unique per property only among non-archived units, enforced by a
+  partial unique index, so a soft-deleted number can be reused.
+
+### Query and scoping conventions
+
+- Request authorization always runs before list/detail services; `verifyPropertyAccess`
+  scopes by workspace and active assignment, and `verifyUnitAccess` additionally
+  queries `{ _id, workspaceId, propertyId, isArchived: false }`.
+- Lists use a shared pagination helper: `page` (default 1), `limit` (default 20,
+  max 100), `sort`, and `order` (`asc`/`desc`). Responses include `total`, `totalPages`,
+  `hasNextPage`, and `hasPreviousPage`.
+- Property search matches name/street/city; unit search matches `unitNumber`. Input is
+  regex-escaped before use.
+- Assignment-scoped roles only see properties with an ACTIVE `PropertyAssignment`, and
+  unit lists inherit that property scope.
+
+### Permission summary
+
+| Action | Permission |
+|---|---|
+| List/read properties and units | `property:read` / `unit:read` |
+| Create property | `property:create` |
+| Update property fields / operational status | `property:update` |
+| Archive property | `property:delete` |
+| Change listing status | `property:publish` |
+| Create/update unit | `unit:create` / `unit:update` |
+| Archive unit | `unit:delete` |
+
+Role checks remain server-side; `MANAGER` has unit create/update but not unit delete,
+and `STAFF`/`VIEWER` are read-only for units.
+
 ## Frontend Structure
 
 - `services/api.ts` - Axios instance with `withCredentials: true`.
 - `services/auth.ts`, `services/workspaces.ts` - typed API calls (including invitation
   create/list/resend).
+- `services/properties.ts`, `services/units.ts` - typed Module 4 API calls.
 - `services/permissions.ts` - `GET /permissions/me` for the active workspace.
+- `types/property.ts`, `types/unit.ts`, `types/pagination.ts` - shared frontend
+  contracts matching the serializers and pagination meta.
 - `context/AuthProvider.tsx` - auth state + session restoration.
 - `context/WorkspaceProvider.tsx` - workspace list, active workspace, creation.
 - `context/PermissionProvider.tsx` - effective permissions/membership for the active
   workspace, refreshed on login, workspace switch, reload, and manual refresh.
 - `components/Can.tsx` - permission-aware rendering (hide/disable actions).
+- `components/properties/PropertyForm.tsx`, `components/properties/PropertyStatusBadge.tsx`
+  - property create/edit form and status badges/actions.
+- `components/units/UnitForm.tsx`, `components/units/UnitStatusBadge.tsx` - inline unit
+  create/edit form and status controls.
 - `components/guards.tsx` - `RequireWorkspaceMembership` (active membership) and
   `RequirePermission` route guards.
 - `pages/Workspaces.tsx` - list, create, accept invitation, logout.
 - `pages/WorkspaceDashboard.tsx` - workspace details, members, pending invitations
   list with resend, invite form with loading/error/failure-warning states; member
-  actions and the invite panel are gated with `<Can permission="workspace:manage_members">`.
+  actions and the invite panel are gated with `<Can permission="workspace:manage_members">`;
+  links to the workspace property list.
+- `pages/Properties.tsx` - paginated/searchable/filterable property management list.
+- `pages/CreateProperty.tsx`, `pages/EditProperty.tsx` - create/edit property pages
+  with permission-gated access.
+- `pages/PropertyDetails.tsx` - property profile, unit summary, unit list/filter/
+  pagination, inline unit create/edit, and status/archive controls. All mutating
+  controls are gated with `<Can>`; the backend still authorizes every call.
+- `App.tsx` routes are nested under `ProtectedRoute` → `RequireWorkspaceMembership` →
+  `RequirePermission`, so an unauthorized page cannot render even if linked directly.
 - `pages/AcceptInvitation.tsx` - public `/accept-invitation?token=...` page: reads the
   token from the URL, prompts login/register when unauthenticated (preserving the
   token), and auto-accepts once authenticated.

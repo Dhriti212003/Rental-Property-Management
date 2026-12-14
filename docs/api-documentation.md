@@ -312,36 +312,221 @@ Permissions are computed entirely server-side.
 - Errors: `400` missing/invalid workspace id, `401`, `403` suspended membership,
   `404` not a member or workspace not found.
 
-### Properties (read-only scaffold; full CRUD is Module 4)
+## Properties & Units (Module 4)
 
-#### GET /workspaces/:workspaceId/properties
+All routes are workspace-scoped under `/api/workspaces/:workspaceId/properties`.
+Authorization runs in this order: authenticate → validate params → resolve workspace →
+require ACTIVE membership → require permission → verify property access (and, for
+unit routes, verify unit access) → validate body/query. Spoofed `workspaceId`,
+`createdBy`, `updatedBy`, or `propertyId` body fields are ignored/derived server-side.
 
-Lists properties visible to the caller. Workspace-scoped roles see all; assigned
-roles see only active assignments.
+Property list/detail access is workspace-wide for OWNER/ADMIN and assignment-scoped
+for MANAGER/STAFF/VIEWER (ACTIVE `PropertyAssignment` required). Cross-workspace or
+unassigned resources return `404`; `403` is reserved for a known member lacking a
+permission.
 
-- Auth: required + ACTIVE membership + `property:read`
-- Response `200 { success, properties[] }`
-- Errors: `401`, `403`, `404`.
+### GET /workspaces/:workspaceId/properties
 
-#### GET /workspaces/:workspaceId/properties/:propertyId
+Lists properties visible to the caller. `ARCHIVED` properties are excluded by default.
 
-Returns one property after verifying authentication, membership, `property:read`,
-workspace ownership of the property, and (for assigned roles) an ACTIVE assignment.
-
+- Auth + `property:read`
+- Query: `page` (default 1), `limit` (default 20, max 100), `search` (name/street/city),
+  `status` (`ACTIVE`/`INACTIVE`/`ARCHIVED`), `propertyType`, `listingStatus`,
+  `sort` (`createdAt`/`updatedAt`/`name`, default `createdAt`), `order`
+  (`asc`/`desc`, default `desc`).
 - Response `200`:
 
 ```json
 {
   "success": true,
-  "property": { "id": "...", "workspaceId": "...", "name": "A - Maple Building", "ownerUserId": "...", "status": "ACTIVE", "createdAt": "...", "updatedAt": "..." },
+  "properties": [
+    {
+      "id": "...",
+      "workspaceId": "...",
+      "name": "Maple Building",
+      "description": null,
+      "propertyType": "APARTMENT",
+      "address": { "street": "12 MG Road", "area": null, "city": "Pune", "state": "MH", "postalCode": "411001", "country": "India", "latitude": null, "longitude": null },
+      "amenities": [],
+      "images": [],
+      "listingStatus": "UNLISTED",
+      "ownerUserId": "...",
+      "createdBy": "...",
+      "updatedBy": "...",
+      "status": "ACTIVE",
+      "createdAt": "...",
+      "updatedAt": "...",
+      "unitCount": 4
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "total": 1, "totalPages": 1, "hasNextPage": false, "hasPreviousPage": false }
+}
+```
+
+- Errors: `400` validation, `401`, `403`, `404`.
+
+### POST /workspaces/:workspaceId/properties
+
+- Auth + `property:create`
+- Body:
+
+```json
+{
+  "name": "Maple Building",
+  "description": "Optional",
+  "propertyType": "APARTMENT",
+  "address": { "street": "12 MG Road", "city": "Pune", "state": "MH", "country": "India", "postalCode": "411001" },
+  "amenities": ["Parking"],
+  "images": [{ "url": "https://example.com/photo.jpg", "caption": "Front" }],
+  "ownerUserId": "<optional user id>",
+  "status": "ACTIVE",
+  "listingStatus": "UNLISTED"
+}
+```
+
+- Required: `name`, `propertyType`, `address.street`, `address.city`, `address.state`,
+  `address.country`. `description`, `area`, `postalCode`, `latitude`, `longitude`,
+  `amenities`, `images`, and `ownerUserId` are optional.
+- Create choices: `status` only `ACTIVE`/`INACTIVE`; `listingStatus` only
+  `DRAFT`/`UNLISTED`. Publishing and archiving use their dedicated endpoints.
+- Response `201 { success: true, message, property }`.
+- Errors: `400` validation / owner user missing or inactive, `401`, `403`, `404`.
+
+### GET /workspaces/:workspaceId/properties/:propertyId
+
+- Auth + `property:read` + property access
+- Response `200` includes the serialized property (plus `unitCount`), a unit summary,
+  and the caller's access scope:
+
+```json
+{
+  "success": true,
+  "property": { "id": "...", "name": "Maple Building", "status": "ACTIVE", "listingStatus": "UNLISTED", "unitCount": 4, "...": "..." },
+  "summary": {
+    "totalUnits": 4,
+    "byStatus": { "AVAILABLE": 2, "RESERVED": 1, "OCCUPIED": 1, "MAINTENANCE": 0, "INACTIVE": 0 },
+    "occupancyRate": 25
+  },
   "access": { "scope": "ASSIGNED_PROPERTY" }
 }
 ```
 
 - `access.scope` is `WORKSPACE` for OWNER/ADMIN or `ASSIGNED_PROPERTY` for assigned
-  roles.
+  roles. `occupancyRate` is `OCCUPIED / totalUnits * 100` rounded to 2 decimals.
 - Errors: `400` invalid ids, `401`, `403`, `404` — cross-workspace ids and unassigned
   properties both return `404` so existence is never leaked.
+
+### PATCH /workspaces/:workspaceId/properties/:propertyId
+
+Updates editable fields: `name`, `description`, `propertyType`, `address` (partial
+merge), `amenities`, `images`, `ownerUserId`. Does not change status/listing.
+
+- Auth + `property:update` + property access
+- Response `200 { success, message, property }`
+- Errors: `400` validation / bad owner, `401`, `403`, `404`.
+
+### PATCH /workspaces/:workspaceId/properties/:propertyId/status
+
+- Auth + `property:update` + property access
+- Body: `{ "status": "ACTIVE" | "INACTIVE" | "ARCHIVED" }`
+- Transitions: `ACTIVE ⇄ INACTIVE`; either may go to `ARCHIVED`; `ARCHIVED` is
+  terminal. Setting the current status is a no-op.
+- Archiving additionally requires `property:delete` and is rejected while any
+  non-archived unit is `OCCUPIED` or `RESERVED`.
+- Response `200 { success, message, property }`
+- Errors: `400`, `401`, `403` missing `property:delete` for archive, `404`, `409`
+  illegal transition or blocking units.
+
+### PATCH /workspaces/:workspaceId/properties/:propertyId/listing-status
+
+- Auth + `property:publish` + property access
+- Body: `{ "listingStatus": "DRAFT" | "UNLISTED" | "PUBLISHED" | "ARCHIVED" }`
+- Transitions: `DRAFT ⇄ UNLISTED ⇄ PUBLISHED`; any may go to `ARCHIVED`;
+  `ARCHIVED` is terminal. An operationally `ARCHIVED` property cannot be published.
+- Response `200 { success, message, property }`
+- Errors: `400`, `401`, `403`, `404`, `409` illegal transition.
+
+### GET /workspaces/:workspaceId/properties/:propertyId/summary
+
+- Auth + `property:read` + property access
+- Response `200 { success, propertyId, summary: { totalUnits, byStatus, occupancyRate } }`
+- Non-archived units only. Errors: `400`, `401`, `403`, `404`.
+
+### GET /workspaces/:workspaceId/properties/:propertyId/units
+
+- Auth + `unit:read` + property access
+- Query: `page`, `limit` (max 100), `search` (unitNumber), `status`, `unitType`,
+  `sort` (`createdAt`/`updatedAt`/`unitNumber`/`monthlyRent`), `order`.
+- Response `200 { success, units[], pagination }`. Archived units are excluded.
+- Errors: `400`, `401`, `403`, `404`.
+
+### POST /workspaces/:workspaceId/properties/:propertyId/units
+
+- Auth + `unit:create` + property access. Parent property must not be `ARCHIVED`.
+- Body:
+
+```json
+{
+  "unitNumber": "A-101",
+  "unitType": "2BHK",
+  "floor": 1,
+  "bedrooms": 2,
+  "bathrooms": 2,
+  "area": { "value": 950, "unit": "SQFT" },
+  "monthlyRent": 25000,
+  "securityDeposit": 50000,
+  "currency": "INR",
+  "amenities": ["Balcony"],
+  "status": "AVAILABLE",
+  "description": "Optional",
+  "images": []
+}
+```
+
+- Required: `unitNumber`, `unitType`, `monthlyRent`.
+- Creation `status` is limited to `AVAILABLE`/`INACTIVE`/`MAINTENANCE`.
+- Response `201 { success, message, unit }`
+- Errors: `400`, `401`, `403`, `404`, `409` duplicate unit number or archived property.
+
+### GET /workspaces/:workspaceId/properties/:propertyId/units/:unitId
+
+- Auth + `unit:read` + property access + unit access
+- Response `200 { success, unit }`. Missing, cross-property, or archived units return
+  `404`.
+- Errors: `400`, `401`, `403`, `404`.
+
+### PATCH /workspaces/:workspaceId/properties/:propertyId/units/:unitId
+
+- Auth + `unit:update` + property access + unit access. Parent property must not be
+  `ARCHIVED`. Updates descriptive/rent fields only; status has its own endpoint.
+- Response `200 { success, message, unit }`
+- Errors: `400`, `401`, `403`, `404`, `409` duplicate unit number / archived property.
+
+### PATCH /workspaces/:workspaceId/properties/:propertyId/units/:unitId/status
+
+- Auth + `unit:update` + property access + unit access
+- Body: `{ "status": "AVAILABLE" | "RESERVED" | "OCCUPIED" | "MAINTENANCE" | "INACTIVE" }`
+- Transitions:
+
+| From | Allowed to |
+|---|---|
+| `AVAILABLE` | `RESERVED`, `OCCUPIED`, `MAINTENANCE`, `INACTIVE` |
+| `RESERVED` | `AVAILABLE`, `OCCUPIED`, `INACTIVE` |
+| `OCCUPIED` | `AVAILABLE`, `MAINTENANCE` |
+| `MAINTENANCE` | `AVAILABLE`, `INACTIVE` |
+| `INACTIVE` | `AVAILABLE` |
+
+- Response `200 { success, message, unit }`
+- Errors: `400`, `401`, `403`, `404`, `409` illegal transition or archived property.
+
+### DELETE /workspaces/:workspaceId/properties/:propertyId/units/:unitId
+
+Soft-deletes a unit (`isArchived: true`, `archivedAt` set); the document is retained.
+Blocked while the unit is `OCCUPIED` or `RESERVED`.
+
+- Auth + `unit:delete` + property access + unit access
+- Response `200 { success, message, unit }` (unit has `isArchived: true`)
+- Errors: `400`, `401`, `403`, `404`, `409` occupied/reserved unit.
 
 ### Property assignments
 

@@ -303,6 +303,89 @@ different person (e.g. Priya). Keeping the owner as a property field lets that p
 monitor their properties via a read-only `VIEWER` membership plus assignments, without
 confusing ownership of the workspace with ownership of the real estate.
 
+## Decision 029: Keep `ownerUserId`; Split Listing From Operational Status
+
+Decision:
+Keep the existing `Property.ownerUserId` field name and add a separate
+`listingStatus` (`DRAFT`/`UNLISTED`/`PUBLISHED`/`ARCHIVED`, default `UNLISTED`)
+alongside operational `status` (`ACTIVE`/`INACTIVE`/`ARCHIVED`).
+
+Reason:
+Renaming `ownerUserId` would require a data migration for no functional gain; it
+already captures the real-world owner distinct from the workspace `OWNER`. Operational
+status answers "is this property managed?" while listing status answers "is it
+advertised?", so a property can be `INACTIVE` and `PUBLISHED` or `ACTIVE` and
+`UNLISTED`. Defaulting to `UNLISTED` prevents accidental public exposure.
+
+## Decision 030: Creation Cannot Publish or Archive
+
+Decision:
+Property creation accepts only `ACTIVE`/`INACTIVE` and `DRAFT`/`UNLISTED`. Publishing
+requires `PATCH /listing-status` + `property:publish`; archiving requires the status
+endpoint + `property:delete`.
+
+Reason:
+Keeps create as a low-risk operation and separates privileges: a user with
+`property:create` should not automatically gain public-publishing or destructive
+rights. Dedicated endpoints also make audit intent explicit and avoid clients inferring
+a listing state from the operational one.
+
+## Decision 031: Units Live in Their Own Collection With Soft Delete
+
+Decision:
+Store units in a `Unit` collection keyed by `workspaceId` + `propertyId`. Delete is
+soft (`isArchived`/`archivedAt`); enforce unit-number uniqueness with a partial unique
+index where `isArchived: false`. Copy both parent ids from the verified route, never
+from the body.
+
+Reason:
+Future leases/payments need a stable `unitId` and historical units, so hard deletion
+would break references. A separate collection avoids the 16 MB embedded-array limit and
+keeps pagination efficient. Copying ids server-side prevents cross-workspace moves. The
+partial index prevents duplicate live numbers while allowing a number to be reused
+after archival.
+
+## Decision 032: Restrict Unit Creation Statuses and Encode Transitions
+
+Decision:
+Allow unit creation only as `AVAILABLE`/`INACTIVE`/`MAINTENANCE`, and enforce the
+manual status transition map in `unit.constants.js`. `OCCUPIED`/`RESERVED` are reserved
+for future lease/reservation workflows. Archiving is blocked for `OCCUPIED`/`RESERVED`
+units.
+
+Reason:
+Allowing manual creation as `OCCUPIED` would fabricate a tenancy that has no lease
+behind it. An explicit transition map keeps lifecycle rules in one place, returns a
+predictable `409` on illegal moves, and leaves a clear seam for lease-driven
+transitions later.
+
+## Decision 033: Property Archiving Is Guarded and Terminal
+
+Decision:
+Property `ARCHIVED` requires `property:update` plus `property:delete`, is rejected
+while any non-archived unit is `OCCUPIED`/`RESERVED`, and is terminal in Module 4. It
+does not cascade-delete units or assignments. Archived properties are hidden from lists
+unless `?status=ARCHIVED`.
+
+Reason:
+Archiving is destructive-adjacent and should be owner/admin-only even though routine
+deactivation is a manager action. Blocking occupied/reserved units prevents orphaning
+active tenancies, and a terminal state avoids ambiguous reactivation semantics. Retaining
+children preserves history and future lease/payment references.
+
+## Decision 034: Shared Pagination Contract and `req.validatedQuery`
+
+Decision:
+Use shared helpers for pagination (`page` default 1, `limit` default 20, max 100) and
+regex escaping. Store validated query data in `req.validatedQuery` rather than
+reassigning `req.query`.
+
+Reason:
+Express 5 exposes `req.query` as a read-only getter, so assigning parsed/coerced values
+back to it silently fails. `req.validatedQuery` keeps Zod-first validation while making
+the sanitized values explicit. Bounded limits prevent unbounded responses, and escaping
+user search text prevents malformed/hostile regexes.
+
 ## Known Limitations / Deferred
 
 - Email delivery is inline (no queue/retry); a failed send must be resent manually
@@ -311,9 +394,14 @@ confusing ownership of the workspace with ownership of the real estate.
   production should use a transactional provider and a verified sending domain.
 - No expiry sweep job; expired pending invitations are revoked or renewed lazily on
   the next invite/resend.
-- RBAC covers workspace, property, assignment, and tenant access. Unit, lease,
+- RBAC covers workspace, property, unit, assignment, and tenant access. Lease,
   payment, application, and maintenance permissions are defined and mapped but their
-  modules are not built yet (Module 4+).
+  modules are not built yet (Module 5+).
+- Unit `OCCUPIED`/`RESERVED` statuses currently have manual transitions pending the
+  Lease module; future lease actions should drive those states instead.
+- No public property-listing/marketplace endpoint or search exists yet; `listingStatus`
+  is stored and permission-controlled but only the management API reads it. The
+  property list is not exposed to unauthenticated users.
 - Tenant child-record authorization (leases/payments/maintenance) is prepared through
   `requireTenantAccess`; only tenant profile access is exercised today.
 - Ownership transfer is intentionally not exposed as an endpoint yet (owner-only

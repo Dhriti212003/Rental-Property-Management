@@ -77,29 +77,77 @@ user's email must equal this value. Resending rotates `tokenHash` and renews
 `expiresAt` on the same document, so at most one token is ever valid. No email
 content or delivery logs are stored in the database.
 
-### Property (Module 3 scaffold)
-
-> Minimal record to exercise authorization. The full Properties module (address,
-> units, media, publishing) arrives in Module 4.
+### Property (Module 4)
 
 | Field | Type | Notes |
 |---|---|---|
 | `_id` | ObjectId | Primary key |
 | `workspaceId` | ObjectId → Workspace | Required; tenancy boundary |
-| `name` | String | Required, 2-120 chars |
+| `name` | String | Required, trimmed, 2-120 chars |
+| `description` | String | Optional, max 2000, default `null` |
+| `propertyType` | String | Enum `APARTMENT`/`HOUSE`/`VILLA`/`COMMERCIAL`/`OFFICE`/`PG`/`OTHER`, default `OTHER` |
+| `address` | Embedded object | `street`, `area`, `city`, `state`, `postalCode`, `country`, `latitude`, `longitude`; `_id: false` |
+| `amenities` | String[] | Trimmed, max 80 chars each; default `[]` |
+| `images` | Embedded array | `{ url, publicId, caption }`; URL required with `_id: false`; max 20 via API |
+| `listingStatus` | String | Enum `DRAFT`/`UNLISTED`/`PUBLISHED`/`ARCHIVED`, default `UNLISTED` |
 | `ownerUserId` | ObjectId → User | Real-world property owner (e.g. Priya); nullable. Distinct from workspace `OWNER` |
 | `createdBy` | ObjectId → User | Required; workspace user who created the record |
-| `status` | String | Enum `ACTIVE` / `ARCHIVED`, default `ACTIVE` |
+| `updatedBy` | ObjectId → User | Last writer; nullable |
+| `status` | String | Enum `ACTIVE`/`INACTIVE`/`ARCHIVED`, default `ACTIVE` |
 | `createdAt` / `updatedAt` | Date | timestamps |
 
 Indexes:
 
-- `{ workspaceId: 1, status: 1 }` - list properties in a workspace.
+- `{ workspaceId: 1, status: 1 }` - list/filter properties in a workspace.
 - `{ ownerUserId: 1, workspaceId: 1 }` - "properties owned by this user" (owner
   monitoring).
+- `{ workspaceId: 1, createdAt: -1 }` - newest-first management listing.
+- `{ workspaceId: 1, propertyType: 1 }` - type filter.
+- `{ workspaceId: 1, listingStatus: 1 }` - listing filter.
+
+The address subdocument is optional at the schema level so documents created by the
+Module 3 scaffold remain valid, but the Module 4 API requires `street`, `city`,
+`state`, and `country` on create. `listingStatus` is deliberately separate from the
+operational `status`.
 
 `ownerUserId` is intentionally separate from `Workspace.createdBy`/membership roles:
 the person who owns the building is not necessarily the workspace owner or the manager.
+
+### Unit (Module 4)
+
+| Field | Type | Notes |
+|---|---|---|
+| `_id` | ObjectId | Primary key |
+| `workspaceId` | ObjectId → Workspace | Required; copied from verified route, never body |
+| `propertyId` | ObjectId → Property | Required; copied from verified route, never body |
+| `unitNumber` | String | Required, trimmed, max 30; unique per property among non-archived units |
+| `unitType` | String | Enum `STUDIO`/`1BHK`/`2BHK`/`3BHK`/`4BHK`/`OFFICE`/`SHOP`/`OTHER`, default `OTHER` |
+| `floor` | Number | Nullable, -10..200 |
+| `bedrooms` / `bathrooms` | Number | 0..50; default `0` |
+| `area` | Embedded object | `{ value, unit }` where unit is `SQFT`/`SQM`; nullable |
+| `monthlyRent` | Number | Required, min 0 |
+| `securityDeposit` | Number | Min 0, default `0` |
+| `currency` | String | 3-letter ISO code, uppercase, default `INR` |
+| `amenities` | String[] | Trimmed, max 80 chars each; default `[]` |
+| `status` | String | Enum `AVAILABLE`/`RESERVED`/`OCCUPIED`/`MAINTENANCE`/`INACTIVE`, default `AVAILABLE` |
+| `description` | String | Optional, max 2000, default `null` |
+| `images` | Embedded array | Same shape as property images |
+| `isArchived` | Boolean | Soft-delete flag, default `false` |
+| `archivedAt` | Date | Set when soft-deleted; nullable |
+| `createdBy` / `updatedBy` | ObjectId → User | Required creator; nullable last writer |
+| `createdAt` / `updatedAt` | Date | timestamps |
+
+Indexes:
+
+- `{ workspaceId: 1, propertyId: 1, isArchived: 1, status: 1, createdAt: -1 }` -
+  property unit listing, status filter, newest first.
+- `{ workspaceId: 1, propertyId: 1, unitNumber: 1 }` **unique partial** where
+  `isArchived: false` - prevents duplicate live unit numbers while letting an archived
+  number be reused; archived rows remain for history.
+
+Units are a separate collection (not embedded in Property) so future leases/payments
+can reference a stable `unitId` and unit lists stay paginatable. Soft deletion keeps
+the document intact for history while `verifyUnitAccess` hides archived units as `404`.
 
 ### PropertyAssignment (Module 3)
 
@@ -197,10 +245,10 @@ Tenant authorization is derived from `Tenant.userId === authenticated user`; no
 - **WorkspaceInvitation → WorkspaceMember (on accept):** creates or reactivates the
   matching membership, then the invitation becomes `ACCEPTED`.
 
-Resource-level relationships (Module 3):
+Resource-level relationships (Modules 3-4):
 
 ```
-   Workspace 1 ──── *  Property
+   Workspace 1 ──── *  Property 1 ──── *  Unit
        │                  │ 1
        │                  │
        │                  ├──────── *  PropertyAssignment  * ──── 1 User
@@ -212,13 +260,16 @@ Resource-level relationships (Module 3):
 ```
 
 - **Workspace → Property:** one-to-many; every property belongs to exactly one workspace.
+- **Property → Unit:** one-to-many; every unit belongs to exactly one property and
+  inherits its workspace. Both ids are server-derived, so units never move across
+  tenants.
 - **Property → ownerUserId User:** many-to-one; the real-world owner (may be null).
 - **Property ↔ User via PropertyAssignment:** many-to-many with per-link attributes
   (`assignedRole`, `status`, `assignedBy`), scoped to a workspace.
 - **Workspace/Property → Tenant:** one-to-many; a tenant record links a user login to
   a property managed by the workspace. Tenants have no `WorkspaceMember` row.
-- Assignment and tenant references are validated server-side so they always point at
-  records in the same workspace.
+- Assignment, tenant, and unit references are validated server-side so they always
+  point at records in the same workspace/property.
 
 ## Why Membership Is a Separate Collection
 
@@ -230,9 +281,9 @@ Resource-level relationships (Module 3):
 
 ## Planned Entities (future modules)
 
-Unit, Lease, Payment, MaintenanceRequest, RentalApplication, PropertyEnquiry,
-PropertyViewing, TenantInvitation, TenantAccessRequest.
+Lease, Payment, MaintenanceRequest, RentalApplication, PropertyEnquiry, PropertyViewing,
+TenantInvitation, TenantAccessRequest.
 
-`Property` and `Tenant` exist today as authorization scaffolds (Module 3); their full
-feature sets and child records arrive in later modules. Workspace-owned records carry
-`workspaceId` and are queried only within a verified workspace context.
+`Property` and `Unit` are fully implemented in Module 4; `Tenant` remains an
+authorization scaffold until the tenant/lease modules arrive. Workspace-owned records
+carry `workspaceId` and are queried only within a verified workspace context.
